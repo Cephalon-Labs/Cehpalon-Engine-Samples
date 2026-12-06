@@ -25,7 +25,7 @@ WaitHandle pairs use PID/CLR/nativeTID. Malformed/nested/orphan/reused identitie
 
 Caller-only overlap fields are separate from process-wide background/idle thread unions. In particular `same_tid_managed_wait_native_observed_overlap` matches each pair and native intervals on its TID across the whole process; it is not caller-only or proof of a particular managed lock/futex owner. Never add overlapping managed/native/GC dimensions to infer exclusive CPU/blocked time. GC pairing and native loss remain explicitly partial/unknown even with integrity passes.
 
-[Retained ADR0019 evidence](evidence/2026-10-30-waits) includes failed full01, corrected whole02, both synthetic captures, negative/mocked checks, all source/clock/ownership data, independent audit and offline PE/EE studies. The original untraced benchmark is unchanged and was not repeated for a collector-only correction; Engine55 remains unchanged and #3 remains Blocked.
+[Retained ADR0019 evidence](evidence/2026-10-30-waits) includes failed full01, corrected whole02, both synthetic captures, negative/mocked checks, all source/clock/ownership data, independent audit and offline PE/EE studies. The original untraced benchmark is unchanged and was not repeated for a collector-only correction; Engine55 remains unchanged; #3 (.NET 11 GA SDK/provider compatibility) closed on 2026-11-23 without qualifying these traces.
 
 
 ## 2026-10-31 Emit worker analysis (ADR0020)

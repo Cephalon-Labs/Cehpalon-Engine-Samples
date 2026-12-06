@@ -18,7 +18,7 @@ The policy demonstrates RBAC-only, ABAC-only and combined rules from authoritati
 
 `MemoryAuditStore` is bounded to 1,024 events and fixture-only. Required audit success precedes handler creation; terminal outcomes follow cleanup. Store outage prevents a mutation from starting. History has its own auditor role, checked tenant scope, bounded page and tenant-filtered store access. This records operation/outcome history, not automatically captured field-value changes. Framework sink/history contracts permit an application-selected durable store with its own transactions/outbox, idempotency, encryption, retention and protected query implementation. Do not deploy the fixture authority/store or ephemeral test token issuer.
 
-Authentication middleware rejections occur before tenant dispatch and are covered by host security/access logging rather than this operation audit sink. Terminal audit failure after effects requires reconciliation; it cannot promise rollback or safe automatic mutation retry. No original benchmark workload or threshold changes, external provider qualification, package release or production claim. #3 remains Blocked.
+Authentication middleware rejections occur before tenant dispatch and are covered by host security/access logging rather than this operation audit sink. Terminal audit failure after effects requires reconciliation; it cannot promise rollback or safe automatic mutation retry. No original benchmark workload or threshold changes, external provider qualification, package release or production claim. #3 (.NET 11 GA SDK/provider compatibility) closed on 2026-11-23; it does not qualify this sample, which remains M0.
 
 ## Consumer-selected authentication profiles
 
