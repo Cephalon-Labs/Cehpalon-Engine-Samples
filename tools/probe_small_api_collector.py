@@ -180,7 +180,7 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
     if sys.platform != 'linux':
-        parser.error('This frozen observation requires Linux; #3 Windows qualification remains separate.')
+        parser.error('This frozen observation requires Linux and makes no Windows claim; #3 closed on 2026-11-23 without qualifying this probe.')
     args.dotnet, args.assembly, args.engine_root = args.dotnet.resolve(), args.assembly.resolve(), args.engine_root.resolve()
     args.server_working_directory = args.server_working_directory.resolve()
     require(args.server_working_directory.is_dir(), 'Server working directory must exist.')
