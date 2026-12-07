@@ -293,7 +293,7 @@ def main():
     report = {'schema_version': 1, 'status': 'started', 'correctness_status': 'pending', 'performance_status': 'observed',
               'qualification_status': 'not_qualified', 'started_utc': datetime.now(timezone.utc).isoformat(),
               'canonical': not args.integration and not args.prepare_only, 'preparation': [], 'launches': [],
-              'schedule': schedule(), 'scope': 'Bounded #20 observations only; #3 Blocked; full Test/Benchmark Planned; runtime M0',
+              'schedule': schedule(), 'scope': 'Bounded #20 observations only; #3 (.NET 11 GA SDK/provider compatibility) closed 2026-11-23 without qualifying them; full Test/Benchmark Planned; runtime M0',
               'cache_state': 'fresh process; OS/filesystem-cache-primed by preparation, primers and verification; not cold disk',
               'timer': 'perf_counter_ns immediately before subprocess.run through return with stdout/stderr pipes drained; excludes log persistence and verification',
               'cpu_policy': 'per-process CPU unavailable through this portable subprocess runner; null, never inferred from wall or aggregate child CPU',
