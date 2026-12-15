@@ -59,16 +59,11 @@ def issuer(report, revision):
     require(kc.ENGINE == revision, "Replay and Keycloak revisions differ")
     evidence = report["keycloak"] = {"image": kc.IMAGE, "observations": []}
     with tempfile.TemporaryDirectory() as tmp:
-        with kc.fixture(Path(tmp), evidence) as (api, password, secret, resource_secret):
+        second = secrets.token_hex(32)
+        with kc.fixture(Path(tmp), evidence, second_password=second) as (api, password, secret, resource_secret):
             clients = api.manage(f"/clients?clientId={kc.CLIENT}")
             require(len(clients) == 1, "Expected one login client")
             kc.enable_mapper(api, clients[0]["id"])
-            second = secrets.token_hex(32)
-            api.manage("/users", payload={
-                "username": "fixture-b", "firstName": "Synthetic", "lastName": "Beta",
-                "email": "fixture-b@example.invalid", "emailVerified": True, "enabled": True,
-                "credentials": [{"type": "password", "value": second, "temporary": False}],
-            })
             credentials = {"A": (kc.USERNAME, password), "B": ("fixture-b", second)}
             subjects = {}
             for tenant, (username, _) in credentials.items():

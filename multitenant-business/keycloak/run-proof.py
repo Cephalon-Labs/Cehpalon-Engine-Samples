@@ -92,7 +92,7 @@ def realm_config(secret, password, resource_secret):
 
 
 @contextmanager
-def fixture(work, report):
+def fixture(work, report, *, second_password=None):
     verify_image()
     run_id = uuid.uuid4().hex
     label = f"{OWNER}={run_id}"
@@ -104,7 +104,15 @@ def fixture(work, report):
                     "-keyout", work / "issuer.key", "-out", cert], check=True, capture_output=True)
     password, secret, admin, resource_secret = (secrets.token_hex(32) for _ in range(4))
     realm = f"{REALM}-realm.json"
-    (work / realm).write_text(json.dumps(realm_config(secret, password, resource_secret)))
+    configuration = realm_config(secret, password, resource_secret)
+    if second_password is not None:
+        # Import both users together so that their role defaults and signed audience profile match.
+        configuration["users"].append({
+            "username": "fixture-b", "firstName": "Synthetic", "lastName": "Beta",
+            "email": "fixture-b@example.invalid", "emailVerified": True, "enabled": True,
+            "credentials": [{"type": "password", "value": second_password, "temporary": False}],
+        })
+    (work / realm).write_text(json.dumps(configuration))
     mounts = []
     for file, target in [("issuer.key", "conf/issuer.key"), ("issuer.crt", "conf/issuer.crt"),
                          (realm, f"data/import/{realm}"), ("mapper.jar", "providers/cehpalon.jar")]:

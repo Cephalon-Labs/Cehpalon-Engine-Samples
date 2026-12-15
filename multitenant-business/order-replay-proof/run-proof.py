@@ -355,8 +355,12 @@ def main():
         proof.report["status"] = "passed"
     except Exception as error:
         if args.scenario == "live-worker":
-            proof.report.update(status="failed", failure=type(error).__name__)
-            raise SystemExit(f"Live worker proof failed ({type(error).__name__})") from None
+            import traceback
+            frames = traceback.extract_tb(error.__traceback__)
+            locations = [f"{Path(f.filename).name}:{f.lineno}" for f in frames if Path(f.filename).parent in
+                         (HERE, BUSINESS / "keycloak", BROKER_SUPPORT.parent)]
+            proof.report.update(status="failed", failure=type(error).__name__, locations=locations)
+            raise SystemExit(f"Live worker proof failed ({type(error).__name__}) at {locations}") from None
         proof.report.update(status="failed", failure=str(error))
         raise
     finally:
