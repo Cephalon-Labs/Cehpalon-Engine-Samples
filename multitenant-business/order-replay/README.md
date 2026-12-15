@@ -5,7 +5,7 @@ uses separate invocations for the checked command, publisher and Worker.
 It uses the same pinned local PostgreSQL 18.6 and RabbitMQ 4.4.0 profiles
 with Npgsql 10.0.3, RabbitMQ.Client 7.2.2 and .NET 11.0.0. Restore the
 project in locked mode with the Samples-pinned SDK and a clean Engine
-checkout at `9962820255fb5865b8f23976a55de4a374ba803a`. Pass its absolute
+checkout at `c71e2500e8db0d11076798affc4a0739741986ac`. Pass its absolute
 path as `-p:EngineRoot`.
 
 The disposable runner applies [schema.sql](schema.sql) transactionally
@@ -14,7 +14,7 @@ grants in the schema and supplies the owned PostgreSQL and AMQP
 connections through `CEPHALON_ORDER_REPLAY_POSTGRES` and
 `CEPHALON_ORDER_REPLAY_AMQP`. Both connect over loopback to the
 runner's fixture. Keep connection settings and provider logs private.
-The issuer and membership sources are synthetic in-process fixtures.
+Recovery and worker isolation use synthetic identities. In the [live worker scenario](../order-replay-proof/README.md#live-worker-scenario) a controller supplies a real Keycloak access token through stdin to each worker process. Only these phases instantiate the JWT and session adapter. Membership remains an in-process mapping of the provisioned subject to a tenant. The trusted controller selects it independently of broker data.
 
 ## Recovery phase order and receipts
 

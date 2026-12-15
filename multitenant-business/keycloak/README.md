@@ -4,7 +4,7 @@ This Linux fixture uses Keycloak 26.8.1 and the Engine JWT bearer, rotating key 
 
 ## Run on Linux x64
 
-Use clean checkouts of Samples and [Engine at 8dd92c6](https://github.com/Cephalon-Labs/Cehpalon-Engine/tree/8dd92c618de6e92db392a8f0c964b824972cf1e6). Use the .NET 11.0.100 SDK, JDK 21, Python 3.11+, OpenSSL and local Docker with its default Unix socket. The controller checks the image and platform digests and restores the consumer in locked mode. From the Samples root, run
+Use clean checkouts of Samples and [Engine at c71e250](https://github.com/Cephalon-Labs/Cehpalon-Engine/tree/c71e2500e8db0d11076798affc4a0739741986ac). Use the .NET 11.0.100 SDK, JDK 21, Python 3.11+, OpenSSL and local Docker with its default Unix socket. The controller checks the image and platform digests and restores the consumer in locked mode. From the Samples root, run
 
 ```bash
 python3 -B multitenant-business/keycloak/run-proof.py \

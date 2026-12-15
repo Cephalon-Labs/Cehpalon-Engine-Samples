@@ -1,6 +1,7 @@
 """Verify order replay across independent PostgreSQL, broker and child process boundaries."""
 
 import argparse
+from contextlib import ExitStack
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
@@ -20,7 +21,7 @@ broker = module_from_spec(spec)
 spec.loader.exec_module(broker)
 require, digest, read, wait_until = broker.require, broker.digest, broker.read, broker.wait_until
 
-ENGINE = "9962820255fb5865b8f23976a55de4a374ba803a"
+ENGINE = "c71e2500e8db0d11076798affc4a0739741986ac"
 PG_IMAGE = "registry-1.docker.io/library/postgres@sha256:9770878138a2e83abcb10856d30cc3f24dae0d317bb956db6ab9159de6c3c80d"
 PG_CONFIG = "sha256:79061104669bb30919d015b549c764e2d8021a18ee39cb175581a2588fe90dbe"
 PG_LABEL = "io.cephalon.replay-postgres"
@@ -101,6 +102,7 @@ class ReplayProof(broker.Proof):
         self.admin_value = secrets.token_hex(24)
         self.owner_value = secrets.token_hex(24)
         self.runtime_value = secrets.token_hex(24)
+        self.live_worker = None
         self.report.update(engine=ENGINE, phases=[], checkpoints={})
 
     def source_snapshot(self):
@@ -113,6 +115,9 @@ class ReplayProof(broker.Proof):
         directories = (HERE, APP)
         files = [path for directory in directories for path in sorted(directory.glob("*.*")) if path.is_file()]
         files.extend((BROKER_SUPPORT, ROOT / "global.json", ROOT / "NuGet.Config", ROOT / "Directory.Build.targets"))
+        identity = BUSINESS / "keycloak"
+        files.extend((identity / "run-proof.py", identity / "issuer/AccessNotBefore.java",
+                      identity / "consumer/Realm.cs", identity / "consumer/KeycloakAuthentication.cs"))
         return {path.relative_to(ROOT).as_posix(): digest(path) for path in files}
 
     def build_replay(self):
@@ -242,13 +247,16 @@ class ReplayProof(broker.Proof):
                     f"Password={self.runtime_value};SSL Mode=Disable")
         amqp = f"amqp://cephalon_fixture:{quote(self.fixture_value, safe='')}@127.0.0.1:{port}/"
         environment = {"CEPHALON_ORDER_REPLAY_POSTGRES": postgres, "CEPHALON_ORDER_REPLAY_AMQP": amqp}
-        result = self.run(phase, (self.dotnet, "exec", "--roll-forward", "Disable", assembly, phase),
-                          extra_env=environment, timeout=60, check=False)
-        require(result.returncode == expected_exit and self.text(result) == expected_receipt and not result.stderr,
-                f"Application exit or receipt differs at {phase}. See the private phase log.")
-        self.report["phases"].append({"phase": phase, "exit": result.returncode, "receipt": expected_receipt})
+        command = (self.dotnet, "exec", "--roll-forward", "Disable", assembly)
+        if self.live_worker and phase.startswith("worker-"):
+            self.live_worker((*command, "live-" + phase), phase, environment, expected_exit, expected_receipt)
+        else:
+            result = self.run(phase, (*command, phase), extra_env=environment, timeout=60, check=False)
+            require(result.returncode == expected_exit and self.text(result) == expected_receipt and not result.stderr,
+                    f"Application exit or receipt differs at {phase}. See the private phase log.")
+        self.report["phases"].append({"phase": phase, "exit": expected_exit, "receipt": expected_receipt})
 
-    def matrix(self, assembly, scenario):
+    def matrix(self, assembly, scenario, fixtures):
         self.report["scenario"] = scenario
         port = self.start_fixture()
         self.start_postgres()
@@ -260,7 +268,10 @@ class ReplayProof(broker.Proof):
         self.checkpoint("confirmed_before_outbox_mark", created=True, ready=1)
         port = self.restart(self.disconnect(port))
         self.checkpoint("after_confirm_restart", created=True, ready=1)
-        if scenario == "worker-isolation":
+        if scenario == "live-worker":
+            import live_worker
+            self.live_worker = fixtures.enter_context(live_worker.issuer(self.report, ENGINE))
+        if scenario in ("worker-isolation", "live-worker"):
             # Keep just one copy in the queue until both denials and the authorized commit are observed.
             self.app(assembly, "worker-wrong-tenant", port)
             self.checkpoint("wrong_tenant_requeued", created=True, ready=1)
@@ -282,7 +293,7 @@ class ReplayProof(broker.Proof):
         port = self.restart(self.disconnect(port))
         self.app(assembly, "verify", port)
         self.checkpoint("verified_after_final_restart", created=True, published=True, reserved=True, ready=0)
-        phases, checkpoints = (8, 11) if scenario == "worker-isolation" else (6, 9)
+        phases, checkpoints = (6, 9) if scenario == "recovery" else (8, 11)
         require(len(self.report["phases"]) == phases and len(self.report["checkpoints"]) == checkpoints and
                 len(self.report["restarts"]) == 3, "The declared phase, ledger or restart matrix was incomplete.")
 
@@ -323,7 +334,7 @@ def main():
     parser.add_argument("--dotnet", required=True, type=Path)
     parser.add_argument("--engine-root", required=True, type=Path)
     parser.add_argument("--samples-revision", required=True)
-    parser.add_argument("--scenario", choices=("recovery", "worker-isolation"), default="recovery")
+    parser.add_argument("--scenario", choices=("recovery", "worker-isolation", "live-worker"), default="recovery")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     out = (ROOT / args.output).resolve()
@@ -338,10 +349,14 @@ def main():
     try:
         assembly = proof.build_replay()
         fixtures = True
-        proof.matrix(assembly, args.scenario)
+        with ExitStack() as resources:
+            proof.matrix(assembly, args.scenario, resources)
         require(proof.source_snapshot() == proof.report["source"], "Tracked source changed during the proof.")
         proof.report["status"] = "passed"
     except Exception as error:
+        if args.scenario == "live-worker":
+            proof.report.update(status="failed", failure=type(error).__name__)
+            raise SystemExit(f"Live worker proof failed ({type(error).__name__})") from None
         proof.report.update(status="failed", failure=str(error))
         raise
     finally:
@@ -355,7 +370,7 @@ def main():
                 finally:
                     proof.cleanup_fixtures()
         except Exception as error:
-            proof.report.update(status="failed", cleanup_failure=str(error))
+            proof.report.update(status="failed", cleanup_failure=type(error).__name__)
             raise
         finally:
             proof.write()

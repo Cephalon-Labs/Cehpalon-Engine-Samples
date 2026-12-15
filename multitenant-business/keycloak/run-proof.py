@@ -18,7 +18,7 @@ from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-ENGINE = "8dd92c618de6e92db392a8f0c964b824972cf1e6"
+ENGINE = "c71e2500e8db0d11076798affc4a0739741986ac"
 IMAGE = "quay.io/keycloak/keycloak@sha256:3e1ac632e743660017b1e6bb4c3ffc800fd02c82cdd0db858cd03456a98a8dfc"
 CONFIG = "sha256:b55801be6ce15109868bd056dc18d62d47106bfaad7ffbd1a5d804192ec98257"
 OWNER = "io.cehpalon.keycloak-proof"
@@ -39,6 +39,16 @@ def docker(*args, env=None, timeout=120):
                             text=True, timeout=timeout)
     require(result.returncode == 0, f"Docker {args[0]} failed")
     return result.stdout.strip()
+
+
+def verify_image():
+    require(docker("context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}")
+            == "unix:///var/run/docker.sock", "A local Docker engine is required")
+    if subprocess.run(["docker", "--context", "default", "image", "inspect", IMAGE],
+                      capture_output=True).returncode != 0:
+        docker("pull", "--platform", "linux/amd64", IMAGE, timeout=300)
+    require(docker("image", "inspect", IMAGE, "--format", "{{.Id}} {{.Os}} {{.Architecture}}")
+            == CONFIG + " linux amd64", "Unexpected Keycloak image")
 
 
 def compile_mapper(work, label):
@@ -83,6 +93,7 @@ def realm_config(secret, password, resource_secret):
 
 @contextmanager
 def fixture(work, report):
+    verify_image()
     run_id = uuid.uuid4().hex
     label = f"{OWNER}={run_id}"
     name = "cehpalon-oidc-" + run_id[:12]
@@ -176,10 +187,10 @@ class Api:
     def manage(self, suffix, **kwargs):
         return self.send(f"/admin/realms/{REALM}" + suffix, **kwargs)
 
-    def login(self, password, secret):
+    def login(self, password, secret, username=USERNAME):
         return self.send(f"/realms/{REALM}/protocol/openid-connect/token", form={
             "grant_type": "password", "client_id": CLIENT, "client_secret": secret,
-            "username": USERNAME, "password": password, "scope": "openid",
+            "username": username, "password": password, "scope": "openid",
         })
 
 
@@ -252,10 +263,7 @@ def exercise(api, password, secret, resource_secret, dotnet, binary, report):
         exchange(op="publish", kids=[first])
         check("unmapped token", raw, lookups=0)
         report["stage"] = "configure client mapper"
-        api.manage(f"/clients/{clients[0]['id']}/protocol-mappers/models", payload={
-            "name": "access-validity-start", "protocol": "openid-connect",
-            "protocolMapper": "cehpalon-access-not-before", "config": {},
-        })
+        enable_mapper(api, clients[0]["id"])
         original, id_token, kid, _ = login()
         require(kid == first, "Unexpected initial key change")
         id_header, id_body = token_fields(id_token)
@@ -291,6 +299,13 @@ def exercise(api, password, secret, resource_secret, dotnet, binary, report):
         check("fresh login wrong tenant", fresh, tenant="B")
 
 
+def enable_mapper(api, client_id):
+    api.manage(f"/clients/{client_id}/protocol-mappers/models", payload={
+        "name": "access-validity-start", "protocol": "openid-connect",
+        "protocolMapper": "cehpalon-access-not-before", "config": {},
+    })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine-root", required=True, type=Path)
@@ -314,13 +329,6 @@ def main():
         require(not report["samples_dirty"], "Expected clean Samples sources")
         report["sdk"] = subprocess.check_output([dotnet, "--version"], text=True, cwd=ROOT).strip()
         require(report["sdk"] == "11.0.100", "Unexpected SDK")
-        require(docker("context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}")
-                == "unix:///var/run/docker.sock", "A local Docker engine is required")
-        if subprocess.run(["docker", "--context", "default", "image", "inspect", IMAGE],
-                          capture_output=True).returncode != 0:
-            docker("pull", "--platform", "linux/amd64", IMAGE, timeout=300)
-        require(docker("image", "inspect", IMAGE, "--format", "{{.Id}} {{.Os}} {{.Architecture}}")
-                == CONFIG + " linux amd64", "Unexpected Keycloak image")
         report["stage"] = "consumer build"
         project = HERE / "consumer/Keycloak.Consumer.csproj"
         build = ["--artifacts-path", out / "artifacts", f"-p:EngineRoot={engine}"]

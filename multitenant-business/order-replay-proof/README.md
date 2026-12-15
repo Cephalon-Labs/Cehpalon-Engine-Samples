@@ -3,7 +3,7 @@
 Run this correctness matrix on Linux amd64 using the local Docker context.
 Use the pinned PostgreSQL 18.6 and RabbitMQ 4.4.0 fixture images, the
 current locked Samples project, SDK 11.0.100, runtime 11.0.0, and clean
-Engine `9962820255fb5865b8f23976a55de4a374ba803a`. PostgreSQL and
+Engine `c71e2500e8db0d11076798affc4a0739741986ac`. PostgreSQL and
 RabbitMQ use distinct owned volumes and loopback listener ports on an
 isolated bridge. The fixture applies the checked-in schema as its
 separate migration owner and executes the consumer under a restricted
@@ -44,6 +44,21 @@ Run the same proof with `--scenario worker-isolation` and a separate, fresh outp
 
 The login and session authority are in-process fixtures. The proof covers denial at dispatch after revocation. It does not cover external identity providers or interrupting previously admitted work.
 
+## Live worker scenario
+
+Run with `--scenario live-worker` and the [Keycloak prerequisites](../keycloak/README.md#run-on-linux-x64). This repeats the eight worker isolation phases and eleven independent SQL and queue checkpoints. The controller starts a disposable HTTPS issuer after the first broker restart. Two different users have independent credentials and subjects. The controller assigns each worker a tenant and subject before dispatch. The broker event carries neither credentials nor membership.
+
+| Phase | Required live observations |
+| --- | --- |
+| Wrong tenant | B can inspect B. B's session is still active when the attempt to reserve A's order fails. |
+| Revocation | A reads its pending order and the worker waits. The controller deletes the exact session and resumes the worker. The same JWT authenticates but introspection reports inactive before membership or reserve handler entry. |
+| First commit | A new A login applies the redelivery and inspects the result before controlled exit 77. Both lookups are active. |
+| Duplicates | Another A login handles two deliveries with two active lookups. Both acknowledge without another stock mutation. |
+
+The controller checks four distinct session IDs, eight observations and more than ten seconds of remaining validity at each worker exit. The two denials must leave the reserve handler count at zero and the store open count unchanged. Tokens travel through a private pipe. Each worker receives the API credential for introspection and the fixture certificate for TLS verification. The controller retains admin access. Only synthetic tenant names, phase names and status booleans appear in the session trace.
+
+Creation, publication and the final independent checks still use the synthetic authority. Membership is provisioned by the fixture. This scenario does not measure propagation time or interrupt work admitted before revocation. Run the six offline controller checks with `python3 -B multitenant-business/order-replay-proof/test_live_worker.py` on Linux.
+
 ## Run locally
 
 Use a new ignored output directory and retain failures.
@@ -51,6 +66,7 @@ Use a new ignored output directory and retain failures.
 ```text
 python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --output .local/order-replay/<attempt>
 python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario worker-isolation --output .local/order-replay/<another-attempt>
+python3 -B multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario live-worker --output .local/order-replay/<live-attempt>
 ```
 
 On success, review `report.json` for publication. It includes the fixed

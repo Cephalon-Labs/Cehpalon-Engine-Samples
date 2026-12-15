@@ -37,21 +37,33 @@ internal static class ReplayFixture
         return result.Value;
     }
 
-    internal static async Task<OperationResult<T>> DispatchAsync<T>(TenantId allowed, TenantId requested, string operation,
+    internal static Task<OperationResult<T>> DispatchAsync<T>(TenantId allowed, TenantId requested, string operation,
         Func<TenantOperationContext, CancellationToken, Task<T>> execute, CancellationToken token,
         WorkerSession? session = null)
+    {
+        var principal = new PrincipalId("fixture", allowed.Value);
+        var login = new SyntheticLogin(principal, session?.Id);
+        IIdentitySource identity = session is null ? login :
+            new SessionValidatingIdentitySource(login, session, TimeSpan.FromSeconds(30));
+        return DispatchWithIdentityAsync(allowed, requested, operation, execute, token, identity, principal, "fixture");
+    }
+
+    internal static async Task<OperationResult<T>> DispatchWithIdentityAsync<T>(TenantId allowed, TenantId requested,
+        string operation, Func<TenantOperationContext, CancellationToken, Task<T>> execute, CancellationToken token,
+        IIdentitySource identity, PrincipalId principal, string scheme, int? expectedMembershipReads = null)
     {
         var registry = new TenantOperationRegistryBuilder()
             .Register<Request, T>(operation, operation, Resource, request => request,
                 request => new(request.Tenant, OrderKey), () => new Handler<T>(execute))
             .Build();
-        var authority = new FixtureAuthority(allowed, operation, session?.Id);
-        IIdentitySource identity = session is null ? authority :
-            new SessionValidatingIdentitySource(authority, session, TimeSpan.FromSeconds(30));
-        var security = new TenantSecurityServices(identity, new(["fixture"], ["fixture"]), authority, authority,
+        var authority = new FixtureAuthority(allowed, operation, principal);
+        var security = new TenantSecurityServices(identity, new([principal.Issuer], [scheme]), authority, authority,
             TimeSpan.FromSeconds(15), authority);
-        return await new TenantOperationDispatcher(registry, security)
+        var result = await new TenantOperationDispatcher(registry, security)
             .DispatchAsync<Request, T>(operation, new(requested), Correlation, token);
+        if (expectedMembershipReads.HasValue)
+            Require(authority.MembershipReads == expectedMembershipReads, "Unexpected worker membership lookup count.");
+        return result;
     }
 
     private sealed record Request(TenantId Tenant);
@@ -63,19 +75,27 @@ internal static class ReplayFixture
             OperationResult<T>.Success(await execute(context, token));
     }
 
-    private sealed class FixtureAuthority(TenantId allowed, string operation, string? sessionId)
-        : IIdentitySource, ITenantMembershipSource, IResourceScopeSource, ITenantAccessPolicy
+    private sealed class SyntheticLogin(PrincipalId principal, string? sessionId) : IIdentitySource
     {
-        private readonly PrincipalId principal = new("fixture", allowed.Value);
         private readonly DateTimeOffset validAt = DateTimeOffset.UtcNow;
 
         public ValueTask<IdentitySnapshot?> ResolveAsync(CancellationToken cancellationToken) =>
             ValueTask.FromResult<IdentitySnapshot?>(new(principal, "fixture", validAt.AddMinutes(-1), validAt.AddMinutes(1), sessionId));
+    }
+
+    private sealed class FixtureAuthority(TenantId allowed, string operation, PrincipalId principal)
+        : ITenantMembershipSource, IResourceScopeSource, ITenantAccessPolicy
+    {
+        private readonly DateTimeOffset validAt = DateTimeOffset.UtcNow;
+        internal int MembershipReads { get; private set; }
 
         public ValueTask<TenantMembershipSnapshot?> ResolveAsync(IdentitySnapshot identity, TenantId tenant,
-            CancellationToken cancellationToken) =>
-            ValueTask.FromResult<TenantMembershipSnapshot?>(principal.Equals(identity.Principal) && allowed.Equals(tenant)
+            CancellationToken cancellationToken)
+        {
+            MembershipReads++;
+            return ValueTask.FromResult<TenantMembershipSnapshot?>(principal.Equals(identity.Principal) && allowed.Equals(tenant)
                 ? new(principal, allowed, true, validAt.AddMinutes(-1), validAt.AddMinutes(1), "fixture-v1") : null);
+        }
 
         public ValueTask<ResourceScopeSnapshot?> ResolveAsync(TenantId tenant, string kind, string id,
             CancellationToken cancellationToken) =>

@@ -1,9 +1,18 @@
 name: Business replay and Small API GA build
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'multitenant-business/keycloak/**'
+      - 'multitenant-business/order-replay/**'
+      - 'multitenant-business/order-replay-proof/**'
+      - 'multitenant-business/recovery-broker/run-proof.py'
+      - '.github/workflows/business-replay-and-benchmark-ga.yml'
   pull_request:
     branches: [main]
     paths:
+      - 'multitenant-business/keycloak/**'
       - 'multitenant-business/order-replay/**'
       - 'multitenant-business/order-replay-proof/**'
       - 'multitenant-business/recovery-broker/run-proof.py'
@@ -34,16 +43,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [recovery, worker-isolation]
+        scenario: [recovery, worker-isolation, live-worker]
     timeout-minutes: 18
     env:
-      ENGINE_REVISION: 9962820255fb5865b8f23976a55de4a374ba803a
+      ENGINE_REVISION: c71e2500e8db0d11076798affc4a0739741986ac
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: samples
           sparse-checkout: |
+            multitenant-business/keycloak
             multitenant-business/order-replay
             multitenant-business/order-replay-proof
             multitenant-business/recovery-broker
@@ -57,14 +67,19 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
         with:
           global-json-file: samples/global.json
+      - name: Verify the live worker protocol without services
+        if: matrix.scenario == 'live-worker'
+        working-directory: samples
+        run: python3 -B multitenant-business/order-replay-proof/test_live_worker.py
       - name: Verify the joined PostgreSQL and RabbitMQ restart proof
         working-directory: samples
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
           output=.local/order-replay/ci
           log="$RUNNER_TEMP/order-replay.log"
-          if ! python3 multitenant-business/order-replay-proof/run-proof.py --dotnet "$(command -v dotnet)" --engine-root ../engine --samples-revision "$(git rev-parse HEAD)" --scenario "$SCENARIO" --output "$output" >"$log" 2>&1; then
+          if ! python3 -B multitenant-business/order-replay-proof/run-proof.py --dotnet "$(command -v dotnet)" --engine-root ../engine --samples-revision "$(git rev-parse HEAD)" --scenario "$SCENARIO" --output "$output" >"$log" 2>&1; then
             echo 'The durable order replay fixture failed.' >&2
             if [[ -f "$output/report.json" ]]; then
               echo 'The runner created a restricted local report.' >&2

@@ -7,6 +7,7 @@ using static Business.OrderReplay.ReplayFixture;
 
 if (args.Length != 1 || args[0] is not ("create" or "publish-confirm-only" or "publish" or
     "worker-wrong-tenant" or "worker-revoked" or "worker-exit-after-redelivery" or
+    "live-worker-wrong-tenant" or "live-worker-revoked" or "live-worker-exit-after-redelivery" or "live-worker-replay" or
     "worker-exit-after-commit" or "worker-replay" or "verify"))
 {
     Console.Error.WriteLine("Expected the selected disposable order replay phase.");
@@ -18,11 +19,16 @@ try
     Require(Environment.Version == new Version(11, 0, 0), "Expected .NET runtime 11.0.0.");
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
     var token = deadline.Token;
+    var useLive = args[0].StartsWith("live-", StringComparison.Ordinal);
+    var phase = useLive ? args[0]["live-".Length..] : args[0];
+    using var realm = useLive ? new Realm() : null;
+    await using var authentication = realm is null ? null : new KeycloakAuthentication(realm);
+    var live = authentication is null ? null : await LiveWorker.ReadAsync(authentication, token);
     await using var source = OpenSource();
     var store = new ReplayStore(source);
     await store.VerifyRoleAsync(token);
 
-    switch (args[0])
+    switch (phase)
     {
         case "create":
             await ScopedAsync(Alpha, Place, store.CreateAsync, token);
@@ -37,7 +43,7 @@ try
             await using (var connection = await ReplayBroker.OpenAsync(token))
             {
                 await ReplayBroker.PublishConfirmedAsync(connection, envelope, token);
-                if (args[0] == "publish-confirm-only")
+                if (phase == "publish-confirm-only")
                     ExitAtCheckpoint("Publisher confirm observed before outbox mark.", 76);
 
                 await ScopedAsync(Alpha, Publish, (context, ct) => store.MarkPublishedAsync(context, envelope, ct), token);
@@ -50,8 +56,8 @@ try
             await using (var connection = await ReplayBroker.OpenAsync(token))
             await using (var channel = await connection.CreateChannelAsync(cancellationToken: token))
             {
-                var revoke = args[0] == "worker-revoked";
-                var worker = new WorkerSession(revoke ? Alpha : Beta);
+                var revoke = phase == "worker-revoked";
+                var worker = new WorkerSession(revoke ? Alpha : Beta, live);
                 var delivery = await ReplayBroker.GetAsync(channel, token);
                 Require(delivery.Redelivered == revoke, "Unexpected delivery history for the denied Worker.");
                 await worker.VerifyDenialAsync(store, delivery.Event, revoke, token);
@@ -68,11 +74,14 @@ try
             await using (var channel = await connection.CreateChannelAsync(cancellationToken: token))
             {
                 var delivery = await ReplayBroker.GetAsync(channel, token);
-                var recovered = args[0] == "worker-exit-after-redelivery";
+                var recovered = phase == "worker-exit-after-redelivery";
                 Require(delivery.Redelivered == recovered, "Unexpected first authorized delivery history.");
-                Require(await new WorkerSession(Alpha).ApplyAsync(store, delivery.Event, token),
+                var worker = new WorkerSession(Alpha, live);
+                Require(await worker.ApplyAsync(store, delivery.Event, token),
                     "The first Worker delivery did not apply the event.");
-                Require(await ScopedAsync(Alpha, Inspect, store.InspectAsync, token) == new Ledger(8, "reserved", 1, 1, recovered ? 0 : 1, 1),
+                var ledger = live is null ? await ScopedAsync(Alpha, Inspect, store.InspectAsync, token) :
+                    await worker.InspectAsync(store, token);
+                Require(ledger == new Ledger(8, "reserved", 1, 1, recovered ? 0 : 1, 1),
                     "The post-commit ledger did not show precisely one effect.");
                 ExitAtCheckpoint("Worker commit acknowledged before delivery ACK.", 77);
             }
@@ -83,7 +92,7 @@ try
             await using (var channel = await connection.CreateChannelAsync(cancellationToken: token))
             {
                 var redelivered = 0;
-                var worker = new WorkerSession(Alpha);
+                var worker = new WorkerSession(Alpha, live);
                 for (var count = 0; count < 2; count++)
                 {
                     var delivery = await ReplayBroker.GetAsync(channel, token);

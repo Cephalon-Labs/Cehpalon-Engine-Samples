@@ -1,44 +1,12 @@
 using System.Text.Json;
 using Cehpalon.Engine.Core;
 using Cehpalon.Engine.Identity;
-using Cehpalon.Engine.Identity.AspNetCore;
-using Cehpalon.Engine.Identity.JwtBearer;
 using Cehpalon.Engine.Tenancy;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 
-// Each command gets a fresh authentication scope. Only the trusted signing key ring persists.
 try
 {
     using var realm = new Realm();
-    var profile = new JwtAuthenticationProfile(new JwtProfileSettings
-    {
-        Scheme = Realm.Scheme,
-        Issuer = realm.User.Issuer,
-        Audience = realm.Audience,
-        Algorithm = "RS256",
-        TokenType = "JWT",
-        KeySource = JwtKeySource.RotatingKeyRing
-    });
-    using var ring = new JwtKeyRing(profile);
-    var services = new ServiceCollection();
-    services.AddLogging();
-    services.AddAuthentication(profile.Scheme).AddCehpalonJwtBearerKeyRing(() => ring);
-    services.Configure<JwtBearerOptions>(profile.Scheme, options =>
-    {
-        // The issuer uses the same JOSE type for multiple token kinds.
-        options.Events.OnTokenValidated = ticket =>
-        {
-            bool HasSingleClaim(string name, string value) => ticket.Principal!.Claims
-                .Where(claim => claim.Type == name).Select(claim => claim.Value).SequenceEqual([value]);
-            if (!HasSingleClaim("typ", "Bearer") || !HasSingleClaim("azp", realm.Client))
-                ticket.Fail("Unexpected token profile.");
-            return Task.CompletedTask;
-        };
-    });
-    await using var provider = services.BuildServiceProvider();
+    await using var authentication = new KeycloakAuthentication(realm);
     while (await Console.In.ReadLineAsync() is { } line)
     {
         try
@@ -49,13 +17,13 @@ try
             switch (body.GetProperty("op").GetString())
             {
                 case "publish":
-                    await realm.PublishAsync(ring, body.GetProperty("kids"), deadline.Token);
+                    await authentication.PublishAsync(body.GetProperty("kids"), deadline.Token);
                     Reply(new { ok = true });
                     break;
                 case "call":
                     var token = body.GetProperty("token").GetString() ?? throw new InvalidDataException();
                     var tenant = new TenantId(body.GetProperty("tenant").GetString()!);
-                    Reply(await CallAsync(provider, realm, token, tenant, deadline.Token));
+                    Reply(await CallAsync(authentication, token, tenant, deadline.Token));
                     break;
                 case "stop":
                     Reply(new { ok = true });
@@ -85,24 +53,20 @@ static void Reply(object value)
     Console.Out.Flush();
 }
 
-static async Task<object> CallAsync(ServiceProvider provider, Realm realm, string token, TenantId tenant,
+static async Task<object> CallAsync(KeycloakAuthentication authentication, string token, TenantId tenant,
     CancellationToken cancellation)
 {
-    await using var scope = provider.CreateAsyncScope();
-    var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider, RequestAborted = cancellation };
-    http.Request.Headers.Authorization = "Bearer " + token;
-    var authenticated = (await http.AuthenticateAsync(Realm.Scheme)).Succeeded;
-    var source = new AspNetCoreJwtIdentitySource(new RequestContext(http), Realm.Scheme, null, "sid");
-    var sessions = new SessionStatus(realm, token);
-    var identity = new SessionValidatingIdentitySource(source, sessions, TimeSpan.FromSeconds(30));
-    var order = new Order(realm.User);
-    var security = new TenantSecurityServices(identity, new([realm.User.Issuer], [Realm.Scheme]), order, order,
-        TimeSpan.FromSeconds(15), order);
+    var order = new Order(authentication.User);
     var registry = new TenantOperationRegistryBuilder()
         .Register<TenantId, bool>(Order.Read, Order.Read, Order.Kind, t => t, t => new(t, Order.Id), () => order)
         .Build();
-    var result = await new TenantOperationDispatcher(registry, security)
-        .DispatchAsync<TenantId, bool>(Order.Read, tenant, new OperationContext("keycloak-fixture"), cancellation);
+    var (result, authenticated, sessions) = await authentication.DispatchAsync(token, cancellation, async identity =>
+    {
+        var security = new TenantSecurityServices(identity, new([authentication.User.Issuer], [Realm.Scheme]),
+            order, order, TimeSpan.FromSeconds(15), order);
+        return await new TenantOperationDispatcher(registry, security)
+            .DispatchAsync<TenantId, bool>(Order.Read, tenant, new OperationContext("keycloak-fixture"), cancellation);
+    });
     if (!result.IsSuccess && result.Error.Code != "access.denied") throw new InvalidOperationException();
     return new
     {
@@ -113,11 +77,6 @@ static async Task<object> CallAsync(ServiceProvider provider, Realm realm, strin
         active = sessions.Active,
         authenticated
     };
-}
-
-internal sealed class RequestContext(HttpContext context) : IHttpContextAccessor
-{
-    public HttpContext? HttpContext { get; set; } = context;
 }
 
 // Both tenants use the same resource ID. The controller provisions exactly one membership.

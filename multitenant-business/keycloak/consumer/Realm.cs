@@ -106,12 +106,14 @@ internal sealed class SessionStatus(Realm realm, string token) : IIdentitySessio
 {
     internal int Lookups { get; private set; }
     internal bool? Active { get; private set; }
+    internal IdentitySnapshot? ObservedIdentity { get; private set; }
 
     public async ValueTask<SessionStatusSnapshot?> ResolveAsync(IdentitySnapshot identity,
         CancellationToken cancellationToken)
     {
         Lookups++;
         var status = await realm.IntrospectAsync(identity, token, cancellationToken);
+        ObservedIdentity = identity;
         Active = status is not null;
         return status;
     }
