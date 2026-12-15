@@ -6,6 +6,7 @@ using RabbitMQ.Client;
 using static Business.OrderReplay.ReplayFixture;
 
 if (args.Length != 1 || args[0] is not ("create" or "publish-confirm-only" or "publish" or
+    "worker-wrong-tenant" or "worker-revoked" or "worker-exit-after-redelivery" or
     "worker-exit-after-commit" or "worker-replay" or "verify"))
 {
     Console.Error.WriteLine("Expected the selected disposable order replay phase.");
@@ -44,15 +45,34 @@ try
             }
             break;
 
+        case "worker-wrong-tenant":
+        case "worker-revoked":
+            await using (var connection = await ReplayBroker.OpenAsync(token))
+            await using (var channel = await connection.CreateChannelAsync(cancellationToken: token))
+            {
+                var revoke = args[0] == "worker-revoked";
+                var worker = new WorkerSession(revoke ? Alpha : Beta);
+                var delivery = await ReplayBroker.GetAsync(channel, token);
+                Require(delivery.Redelivered == revoke, "Unexpected delivery history for the denied Worker.");
+                await worker.VerifyDenialAsync(store, delivery.Event, revoke, token);
+                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, cancellationToken: token);
+                Console.WriteLine(revoke
+                    ? "Revoked session denied before handler and store. Delivery requeued."
+                    : "Wrong tenant denied before handler and store. Delivery requeued.");
+            }
+            break;
+
+        case "worker-exit-after-redelivery":
         case "worker-exit-after-commit":
             await using (var connection = await ReplayBroker.OpenAsync(token))
             await using (var channel = await connection.CreateChannelAsync(cancellationToken: token))
             {
                 var delivery = await ReplayBroker.GetAsync(channel, token);
-                Require(!delivery.Redelivered, "Expected the first Worker delivery to be initial.");
-                Require(await ScopedAsync(Alpha, Reserve, (context, ct) => store.ApplyAsync(context, delivery.Event, ct), token),
+                var recovered = args[0] == "worker-exit-after-redelivery";
+                Require(delivery.Redelivered == recovered, "Unexpected first authorized delivery history.");
+                Require(await new WorkerSession(Alpha).ApplyAsync(store, delivery.Event, token),
                     "The first Worker delivery did not apply the event.");
-                Require(await ScopedAsync(Alpha, Inspect, store.InspectAsync, token) == new Ledger(8, "reserved", 1, 1, 1, 1),
+                Require(await ScopedAsync(Alpha, Inspect, store.InspectAsync, token) == new Ledger(8, "reserved", 1, 1, recovered ? 0 : 1, 1),
                     "The post-commit ledger did not show precisely one effect.");
                 ExitAtCheckpoint("Worker commit acknowledged before delivery ACK.", 77);
             }
@@ -63,10 +83,11 @@ try
             await using (var channel = await connection.CreateChannelAsync(cancellationToken: token))
             {
                 var redelivered = 0;
+                var worker = new WorkerSession(Alpha);
                 for (var count = 0; count < 2; count++)
                 {
                     var delivery = await ReplayBroker.GetAsync(channel, token);
-                    Require(!await ScopedAsync(Alpha, Reserve, (context, ct) => store.ApplyAsync(context, delivery.Event, ct), token),
+                    Require(!await worker.ApplyAsync(store, delivery.Event, token),
                         "The replay applied another business effect.");
                     if (delivery.Redelivered) redelivered++;
                     await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, token);

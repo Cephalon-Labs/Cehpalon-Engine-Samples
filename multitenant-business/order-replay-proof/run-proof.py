@@ -20,7 +20,7 @@ broker = module_from_spec(spec)
 spec.loader.exec_module(broker)
 require, digest, read, wait_until = broker.require, broker.digest, broker.read, broker.wait_until
 
-ENGINE = "6fe7254404cf6b148370bd95befe8331e8932354"
+ENGINE = "9962820255fb5865b8f23976a55de4a374ba803a"
 PG_IMAGE = "registry-1.docker.io/library/postgres@sha256:9770878138a2e83abcb10856d30cc3f24dae0d317bb956db6ab9159de6c3c80d"
 PG_CONFIG = "sha256:79061104669bb30919d015b549c764e2d8021a18ee39cb175581a2588fe90dbe"
 PG_LABEL = "io.cephalon.replay-postgres"
@@ -66,6 +66,9 @@ PHASES = {
     "create": (0, "Order and outbox committed together."),
     "publish-confirm-only": (76, "Publisher confirm observed before outbox mark."),
     "publish": (0, "Identical event confirmed and outbox marked."),
+    "worker-wrong-tenant": (0, "Wrong tenant denied before handler and store. Delivery requeued."),
+    "worker-revoked": (0, "Revoked session denied before handler and store. Delivery requeued."),
+    "worker-exit-after-redelivery": (77, "Worker commit acknowledged before delivery ACK."),
     "worker-exit-after-commit": (77, "Worker commit acknowledged before delivery ACK."),
     "worker-replay": (0, "Duplicate deliveries acknowledged: 1 redelivered and 1 initial; no second mutation."),
     "verify": (0, "Final order, stock, inbox and tenant isolation verified; queue empty."),
@@ -239,12 +242,14 @@ class ReplayProof(broker.Proof):
                     f"Password={self.runtime_value};SSL Mode=Disable")
         amqp = f"amqp://cephalon_fixture:{quote(self.fixture_value, safe='')}@127.0.0.1:{port}/"
         environment = {"CEPHALON_ORDER_REPLAY_POSTGRES": postgres, "CEPHALON_ORDER_REPLAY_AMQP": amqp}
-        result = self.run(phase, (self.dotnet, assembly, phase), extra_env=environment, timeout=60, check=False)
+        result = self.run(phase, (self.dotnet, "exec", "--roll-forward", "Disable", assembly, phase),
+                          extra_env=environment, timeout=60, check=False)
         require(result.returncode == expected_exit and self.text(result) == expected_receipt and not result.stderr,
                 f"Application exit or receipt differs at {phase}. See the private phase log.")
         self.report["phases"].append({"phase": phase, "exit": result.returncode, "receipt": expected_receipt})
 
-    def matrix(self, assembly):
+    def matrix(self, assembly, scenario):
+        self.report["scenario"] = scenario
         port = self.start_fixture()
         self.start_postgres()
         self.schema()
@@ -255,10 +260,21 @@ class ReplayProof(broker.Proof):
         self.checkpoint("confirmed_before_outbox_mark", created=True, ready=1)
         port = self.restart(self.disconnect(port))
         self.checkpoint("after_confirm_restart", created=True, ready=1)
-        self.app(assembly, "publish", port)
-        self.checkpoint("after_retry_mark", created=True, published=True, ready=2)
-        self.app(assembly, "worker-exit-after-commit", port)
-        self.checkpoint("committed_before_worker_ack", created=True, published=True, reserved=True, ready=2)
+        if scenario == "worker-isolation":
+            # Keep just one copy in the queue until both denials and the authorized commit are observed.
+            self.app(assembly, "worker-wrong-tenant", port)
+            self.checkpoint("wrong_tenant_requeued", created=True, ready=1)
+            self.app(assembly, "worker-revoked", port)
+            self.checkpoint("revoked_session_requeued", created=True, ready=1)
+            self.app(assembly, "worker-exit-after-redelivery", port)
+            self.checkpoint("committed_before_worker_ack", created=True, reserved=True, ready=1)
+            self.app(assembly, "publish", port)
+            self.checkpoint("after_retry_mark", created=True, published=True, reserved=True, ready=2)
+        else:
+            self.app(assembly, "publish", port)
+            self.checkpoint("after_retry_mark", created=True, published=True, ready=2)
+            self.app(assembly, "worker-exit-after-commit", port)
+            self.checkpoint("committed_before_worker_ack", created=True, published=True, reserved=True, ready=2)
         port = self.restart(self.disconnect(port))
         self.checkpoint("after_worker_exit_restart", created=True, published=True, reserved=True, ready=2)
         self.app(assembly, "worker-replay", port)
@@ -266,7 +282,8 @@ class ReplayProof(broker.Proof):
         port = self.restart(self.disconnect(port))
         self.app(assembly, "verify", port)
         self.checkpoint("verified_after_final_restart", created=True, published=True, reserved=True, ready=0)
-        require(len(self.report["phases"]) == 6 and len(self.report["checkpoints"]) == 9 and
+        phases, checkpoints = (8, 11) if scenario == "worker-isolation" else (6, 9)
+        require(len(self.report["phases"]) == phases and len(self.report["checkpoints"]) == checkpoints and
                 len(self.report["restarts"]) == 3, "The declared phase, ledger or restart matrix was incomplete.")
 
     def cleanup_postgres(self):
@@ -306,6 +323,7 @@ def main():
     parser.add_argument("--dotnet", required=True, type=Path)
     parser.add_argument("--engine-root", required=True, type=Path)
     parser.add_argument("--samples-revision", required=True)
+    parser.add_argument("--scenario", choices=("recovery", "worker-isolation"), default="recovery")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     out = (ROOT / args.output).resolve()
@@ -320,7 +338,7 @@ def main():
     try:
         assembly = proof.build_replay()
         fixtures = True
-        proof.matrix(assembly)
+        proof.matrix(assembly, args.scenario)
         require(proof.source_snapshot() == proof.report["source"], "Tracked source changed during the proof.")
         proof.report["status"] = "passed"
     except Exception as error:

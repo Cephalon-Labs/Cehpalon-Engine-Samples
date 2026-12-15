@@ -3,12 +3,14 @@
 Run this correctness matrix on Linux amd64 using the local Docker context.
 Use the pinned PostgreSQL 18.6 and RabbitMQ 4.4.0 fixture images, the
 current locked Samples project, SDK 11.0.100, runtime 11.0.0, and clean
-Engine `6fe7254404cf6b148370bd95befe8331e8932354`. PostgreSQL and
+Engine `9962820255fb5865b8f23976a55de4a374ba803a`. PostgreSQL and
 RabbitMQ use distinct owned volumes and loopback listener ports on an
 isolated bridge. The fixture applies the checked-in schema as its
 separate migration owner and executes the consumer under a restricted
 runtime role. The controller checks the table ownership, forced row
 security and exact durable rows independently.
+
+## Recovery scenario (default)
 
 | Phase | Required provider observations |
 | --- | --- |
@@ -30,10 +32,25 @@ two duplicate-delivery windows in the single-node fixture. Application
 crashes, TLS, multi-node failover, poison handling and broader Business
 acceptance require separate evidence.
 
-Use a new ignored output directory and retain failures:
+## Worker isolation scenario
+
+Run the same proof with `--scenario worker-isolation` and a separate, fresh output directory. Both scenarios use independent containers and volumes. The first restart retains the sole confirmed event for A. A and B share an order ID and SKU.
+
+1. A worker with a valid B login reads B's order, receives A's message and gets `access.denied` on reservation. It negatively acknowledges just this delivery with requeue enabled.
+2. Another worker reads A's order with an active A login, revokes that synthetic session and tries the redelivery. The next status lookup denies the reservation. The worker requeues the delivery.
+3. After **each** denial require zero reserve handler entries and zero additional store opens during dispatch. Independently check both pending orders at revision zero, stocks 10 and 20, A's unpublished outbox event, an empty inbox, one ready message and zero unacknowledged messages.
+4. A fresh A login consumes the redelivered original before the publisher retries. The worker commits one effect and exits before ACK. Check A's reserved order at revision one, stock 8, one inbox row, and the still-unmarked outbox. Only then republish and mark the identical event. This ordering keeps the denied delivery distinguishable from the retry.
+5. Repeat the second restart, duplicate acknowledgements, final restart and ledger verification from the recovery scenario. Require eight phases, eleven independent checkpoints and three restarts.
+
+The login and session authority are in-process fixtures. The proof covers denial at dispatch after revocation. It does not cover external identity providers or interrupting previously admitted work.
+
+## Run locally
+
+Use a new ignored output directory and retain failures.
 
 ```text
 python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --output .local/order-replay/<attempt>
+python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario worker-isolation --output .local/order-replay/<another-attempt>
 ```
 
 On success, review `report.json` for publication. It includes the fixed

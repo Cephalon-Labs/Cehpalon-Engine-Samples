@@ -5,7 +5,7 @@ uses separate invocations for the checked command, publisher and Worker.
 It uses the same pinned local PostgreSQL 18.6 and RabbitMQ 4.4.0 profiles
 with Npgsql 10.0.3, RabbitMQ.Client 7.2.2 and .NET 11.0.0. Restore the
 project in locked mode with the Samples-pinned SDK and a clean Engine
-checkout at `6fe7254404cf6b148370bd95befe8331e8932354`. Pass its absolute
+checkout at `9962820255fb5865b8f23976a55de4a374ba803a`. Pass its absolute
 path as `-p:EngineRoot`.
 
 The disposable runner applies [schema.sql](schema.sql) transactionally
@@ -16,7 +16,7 @@ connections through `CEPHALON_ORDER_REPLAY_POSTGRES` and
 runner's fixture. Keep connection settings and provider logs private.
 The issuer and membership sources are synthetic in-process fixtures.
 
-## Phase order and receipts
+## Recovery phase order and receipts
 
 | Phase | Exit | Required state |
 | --- | ---: | --- |
@@ -26,6 +26,16 @@ The issuer and membership sources are synthetic in-process fixtures.
 | `worker-exit-after-commit` | 77 | Begin from an initial delivery with manual acknowledgments. Commit the inbox marker, order transition and stock decrement together. Exit before issuing a broker acknowledgment. |
 | `worker-replay` | 0 | In a fresh process, see the redelivered original and the initial delivery of the separately confirmed copy. Both find the committed inbox key. Acknowledge each only after PostgreSQL returns, then check the queue is empty. |
 | `verify` | 0 | Confirm persisted A/B state, check unscoped pool reuse, verify engine denial before cross-tenant store work, and inspect the queue in a new session. |
+
+The [worker isolation scenario](../order-replay-proof/README.md#worker-isolation-scenario)
+adds `worker-wrong-tenant` and `worker-revoked` between the first confirm
+and the publisher retry. Each exits with 0 only after verifying denial and
+requesting requeue. The `worker-exit-after-redelivery` phase then commits
+before the publisher retry and exits with 77. The remaining recovery steps
+verify duplicate handling. Each worker login has its own session ID.
+The reservation requests the envelope tenant and checks it against the
+independently selected worker identity. Each dispatch observes session
+status afresh, with a 30-second maximum observation lifetime.
 
 The runner independently checks that the outbox remains unmarked after the
 first publisher exits and that the Worker effect is committed while its

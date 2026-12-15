@@ -29,11 +29,16 @@ permissions:
 
 jobs:
   order-replay:
-    name: Durable order and inventory replay
+    name: Durable order and inventory replay (${{ matrix.scenario }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [recovery, worker-isolation]
     timeout-minutes: 18
     env:
-      ENGINE_REVISION: 6fe7254404cf6b148370bd95befe8331e8932354
+      ENGINE_REVISION: 9962820255fb5865b8f23976a55de4a374ba803a
+      SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -59,7 +64,7 @@ jobs:
           set -euo pipefail
           output=.local/order-replay/ci
           log="$RUNNER_TEMP/order-replay.log"
-          if ! python3 multitenant-business/order-replay-proof/run-proof.py --dotnet "$(command -v dotnet)" --engine-root ../engine --samples-revision "$(git rev-parse HEAD)" --output "$output" >"$log" 2>&1; then
+          if ! python3 multitenant-business/order-replay-proof/run-proof.py --dotnet "$(command -v dotnet)" --engine-root ../engine --samples-revision "$(git rev-parse HEAD)" --scenario "$SCENARIO" --output "$output" >"$log" 2>&1; then
             echo 'The durable order replay fixture failed.' >&2
             if [[ -f "$output/report.json" ]]; then
               echo 'The runner created a restricted local report.' >&2
@@ -69,7 +74,7 @@ jobs:
       - name: Publish the sanitized replay report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: business-order-replay
+          name: business-order-replay-${{ matrix.scenario }}
           path: samples/.local/order-replay/ci/report.json
           if-no-files-found: error
           retention-days: 14
