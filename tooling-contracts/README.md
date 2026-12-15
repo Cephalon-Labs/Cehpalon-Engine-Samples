@@ -19,7 +19,7 @@ Ubuntu 22.04.5. Paired exports matched byte for byte within each host. SDL also
 matched across hosts. OpenAPI matched across hosts after LF normalization
 because the indented JSON used the platform's line endings.
 
-The current GA lock at Engine `6fe7254` passed the same 160 export checks and
+The earlier GA lock at Engine `6fe7254` passed the same 160 export checks and
 25 HTTPS/runtime differential checks on each host. All eight published files
 across the four profiles, including OpenAPI, SDL and export manifests, matched
 byte for byte between Windows and WSL and matched the prior WSL exports.

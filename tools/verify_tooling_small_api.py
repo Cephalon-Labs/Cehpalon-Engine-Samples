@@ -156,6 +156,9 @@ def main():
         check(consumer_lock.is_file(), 'actual initial consumer restore creates package lock')
         report['consumer_package_lock_sha256'] = sha(consumer_lock)
         (output / 'consumer-packages.lock.json').write_bytes(consumer_lock.read_bytes())
+        graph = read_json(consumer_lock)['dependencies']['net11.0']
+        check(graph['Microsoft.Bcl.Cryptography']['resolved'] == '10.0.16',
+              'generated Small API resolves the reviewed cryptography version')
         run([args.dotnet, 'restore', consumer / 'Consumer.csproj', '--locked-mode', '--configfile', consumer / 'NuGet.Config',
              '--artifacts-path', generated], consumer, 'consumer-locked-restore.txt')
         check(sha(consumer_lock) == report['consumer_package_lock_sha256'], 'locked restore preserves actual consumer package graph')

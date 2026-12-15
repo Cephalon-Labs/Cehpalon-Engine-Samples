@@ -17,6 +17,24 @@ explicit measurement modes or gates. Audit/Outbox shows setup guidance until the
 caller supplies the real private connection file/schema/output; this is not a
 provider test pass. Existing user launch profiles are preserved.
 
+## Verify the checked-in applications
+
+Use the sibling Engine checkout and SDK 11.0.100. Choose a fresh output
+directory for each verification run.
+
+```powershell
+dotnet restore Cehpalon.Samples.slnx --locked-mode --configfile NuGet.Config
+dotnet build Cehpalon.Samples.slnx -c Debug --no-restore -warnaserror
+python tools/verify_sample_launches.py --output ".local/sample-launches/$([guid]::NewGuid())"
+```
+
+Small API and Security API pin Microsoft.Bcl.Cryptography 10.0.16 directly.
+Audit Outbox inherits the pin through Security API. The launch verifier checks
+the resolved version in all three locks. Keep NuGet audit enabled when updating
+the projects. A dependency's minimum version may differ from the resolved version.
+
+## Diagnostic helpers and Visual Studio restore
+
 Seven standalone diagnostic helpers are separate from this sixteen-project
 consumer solution. Empty Windows launches now show usage for file/collector
 helpers; Linux-only actors reject the platform with a message. Their valid
@@ -29,7 +47,9 @@ Reproduce build/restore checks in an isolated Samples checkout with a clean Engi
 python tools/verify_visual_studio_restore.py --engine-root <clean-engine> --msbuild <VS-MSBuild.exe> --output .local/build-restore/new-attempt --run-consumers
 ```
 
-MIT-licensed consumer and end-to-end proof repository. Baseline: 2026-10-27.
+## Sample profiles and evidence
+
+This MIT-licensed consumer repository uses the 2026-10-27 baseline.
 
 The current root SDK is stable .NET11.0.100. The active protected Small API, optional security and PostgreSQL audit-outbox consumers use the current GA package graph. Historical consumer locks, benchmark results and nested trace SDK pins retain their original revisions: replay them from those exact Samples/Engine sources with the retained matching RC SDK. Running an old collector under the current GA root does not establish matching runtime offsets or renewed benchmark qualification.
 
@@ -41,7 +61,7 @@ All three lanes were selected by the user:
 
 The optional [security API consumer](security-api/README.md) demonstrates actual signed-token HTTPS authentication, RBAC/ABAC, generated HTTP/GraphQL gateways and tenant-scoped operation audit/history. Security and audit are independently selected; the authority and memory history store are controlled fixtures rather than certified external providers.
 
-Small API now has a bounded experimental protected HTTP/GraphQL consumer and a separate public measurement fixture. The business and AI folders remain scenario plans; none establishes certified providers or full production acceptance. Consume Engine at an explicit revision or package version. The Engine loopback suite verifies HTTP and GraphQL overload responses with a shared in-process budget. The Small API profile still uses its original defaults. [Operation capacity evidence](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/planning/operation-capacity-transports.md)
+Small API has an experimental protected HTTP/GraphQL consumer and a separate public measurement fixture. The business sample includes a [PostgreSQL and RabbitMQ replay fixture](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/memory/2026-11-24-business-replay-ga.md). The AI scenario remains planned. Full provider and production qualification remain open. Consume Engine at an explicit revision or package version. The Engine loopback suite verifies HTTP and GraphQL overload responses with a shared in-process budget. The Small API profile still uses its original defaults. [Operation capacity evidence](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/planning/operation-capacity-transports.md)
 
 The separate [portable Core consumer](portable-core/README.md) exercises generated typed operation registrations, appsettings module selection and shared business logic entirely in process. Its module recorders establish a bounded W1 integration proof and do not implement the three transport/provider sample lanes.
 
@@ -55,7 +75,7 @@ The [tooling observational benchmark](tooling-benchmark/README.md) measures actu
 
 The [tenant/identity consumer](tenant-identity/README.md) adds fresh authoritative fixture checks and a checked data port through a generated Core gateway, including cross-tenant denials. It does not establish real IdP/provider/transport qualification.
 
-[Owned provider qualification fixtures](qualification/README.md) now have component probe and cleanup evidence for five immutable images. These checks are separate from the three consumer scenarios. See the [2026-10-27 SDK/artifact/tracking qualification snapshot](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/planning/w0-qualification-and-sync.md) for the supported-Windows and hosted-CI blockers at that time. The hosted `build-restore` workflow now runs and passes on `main`; the other Samples workflows run on pull requests. #3 (.NET 11 GA SDK/provider compatibility) closed on 2026-11-23 after its Windows Server 2025 and WSL Ubuntu 22.04.5 checks. Neither qualifies these fixtures or samples, which remain M0.
+[Owned provider qualification fixtures](qualification/README.md) have component probe and cleanup evidence for five immutable images. These checks are separate from the three consumer scenarios. See the [2026-10-27 SDK/artifact/tracking qualification snapshot](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/planning/w0-qualification-and-sync.md) for the supported-Windows and hosted-CI blockers at that time. The [build and restore workflow](.github/workflows/build-restore.yml) selects a specific Engine revision. Check that revision and its run before relying on hosted results. #3 (.NET 11 GA SDK/provider compatibility) closed on 2026-11-23 after its Windows Server 2025 and WSL Ubuntu 22.04.5 checks. The samples remain M0.
 
 W0 provider/workload selection is recorded in the [decision package](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/planning/w0-decisions.md). Each lane below points to its ADR and predeclared acceptance protocol. All runtime profiles remain M0 until qualification and execution evidence exists.
 

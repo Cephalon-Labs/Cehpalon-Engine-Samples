@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCE = HERE / "DispatchCorrelationProbe.cs"
 DRAIN_SOURCE = HERE / "DispatchDrainProbe.cs"
-DRAIN_ENGINE = "5e92ac1c7fa1e150e7e97de6d68e94b31ffba053"
+DRAIN_ENGINE = "ade2047dda52797c7fb1a236b92f9243c14ed1b3"
 GENERATED_FILES = {
     "Catalog.cs", "Consumer.csproj", "ContractExport.cs", "FixtureHost.cs",
     "NuGet.Config", "Program.cs", "README.md", "SelfTest.cs",
@@ -243,7 +243,9 @@ def main():
         }
         receipt = output / ("drain-results.json" if args.drain else "trace-results.json")
         mode = ("--drain",) if args.drain else ()
-        run("wire-proof", generated, dotnet, assembly, receipt, *mode)
+        # These receipts require the exact runtime in the generated runtimeconfig.
+        # A shared SDK host can also have later patch versions installed.
+        run("wire-proof", generated, dotnet, "exec", "--roll-forward", "Disable", assembly, receipt, *mode)
         verify = verify_drain_receipts if args.drain else verify_receipts
         verify(read_json(receipt))
         verify_engine("after")

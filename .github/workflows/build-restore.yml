@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - '*/*.csproj'
+      - '*/packages.lock.json'
       - 'Directory.Build.targets'
       - 'NuGet.Config'
       - 'Cehpalon.Samples.slnx'
@@ -29,6 +31,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '*/*.csproj'
+      - '*/packages.lock.json'
       - 'Directory.Build.targets'
       - 'NuGet.Config'
       - 'Cehpalon.Samples.slnx'
@@ -71,7 +75,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Cephalon-Labs/Cehpalon-Engine
-          ref: 6fe7254404cf6b148370bd95befe8331e8932354
+          ref: ade2047dda52797c7fb1a236b92f9243c14ed1b3
           path: Cehpalon-Engine
           persist-credentials: false
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0

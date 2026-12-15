@@ -6,7 +6,13 @@ The CLI writes source only. The separate verifier explicitly restores, locks, bu
 
 The generated consumer's explicit self-test covers HTTPS/JWT/tenant/transport/lifecycle checks. The verifier additionally invokes normal serving mode: all-off and invalid configurations with nonexistent credential paths, existing readiness preservation, and a real externally driven HTTPS listener with supplied TLS certificate and RSA public key. Owner calls for the same resource ID remain tenant-isolated, both cross-tenant directions deny despite spoofed headers, anonymous/untrusted-token requests deny, and disabled GraphQL remains absent. The documented `stop` console command must await cleanup and close the owned listener.
 
-From Samples with a clean Engine checkout matching [engine-lock.json](engine-lock.json), use the pinned SDK and a fresh ignored attempt directory:
+The verifier checks that the generated application resolves Microsoft.Bcl.Cryptography
+10.0.16 on its first restore and that the locked restore preserves the package graph.
+For local development with the updated Engine template, run
+`python tools/verify_tooling_small_api.py --dotnet dotnet --engine-root ../Cehpalon-Engine --integration --output .local/tooling-small-api/integration-01`.
+An older template without the explicit dependency may stop at NU1903.
+
+For a reproducible run, use a clean Engine checkout matching [engine-lock.json](engine-lock.json), the pinned SDK and a fresh ignored attempt directory.
 
 ```powershell
 python tools/verify_tooling_small_api.py --dotnet D:/Cephalon/.tools/dotnet11/win-x64/dotnet.exe --output .local/tooling-small-api/windows-01

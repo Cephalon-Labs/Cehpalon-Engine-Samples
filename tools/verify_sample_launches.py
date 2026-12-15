@@ -51,6 +51,13 @@ def main():
 
     save()
     try:
+        for folder in ('small-api', 'security-api', 'audit-outbox'):
+            lock = ROOT / folder / 'packages.lock.json'
+            raw = lock.read_bytes()
+            report['source_sha256'][lock.relative_to(ROOT).as_posix()] = hashlib.sha256(raw).hexdigest()
+            graph = json.loads(raw)['dependencies']['net11.0']
+            check(graph['Microsoft.Bcl.Cryptography']['resolved'] == '10.0.16',
+                  folder + ': locked graph resolves the reviewed cryptography version')
         sentinel = out / 'existing.json'; sentinel.write_bytes(b'preserve previous report\r\n')
         for folder, (assembly, count) in CONSUMERS.items():
             uses_profile = folder in DEBUG_PROFILE_CONSUMERS

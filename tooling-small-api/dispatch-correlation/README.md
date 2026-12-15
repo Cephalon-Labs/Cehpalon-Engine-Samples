@@ -2,6 +2,9 @@
 
 Exercise Engine issue #18 via the actual CLI-generated protected Small API
 on local Windows and WSL Ubuntu using SDK 11.0.100 and runtime 11.0.0.
+The verifier disables runtime roll-forward only for this local proof process.
+Install the exact .NET and ASP.NET Core 11.0.0 frameworks in the isolated test
+environment. This historical runtime requirement does not apply to deployments.
 Run on each host against the same clean Engine revision. This is a
 functional test of the selected outer Core gateway.
 
@@ -56,7 +59,7 @@ python tooling-small-api/dispatch-correlation/verify.py --dotnet <dotnet> --engi
 The drain matrix uses the same exact generated consumer and an opt-in
 proof overlay. Run `verify.py` with `--drain` added to the command above.
 A successful attempt writes `drain-results.json` to the new local output
-folder. Use Engine `5e92ac1c7fa1e150e7e97de6d68e94b31ffba053` on both
+folder. Use Engine `ade2047dda52797c7fb1a236b92f9243c14ed1b3` on both
 hosts, and retain complete failed attempts under the ignored output root.
 Any complete rerun follows a stated preparation or fixture correction.
 
