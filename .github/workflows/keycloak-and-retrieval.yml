@@ -1,0 +1,77 @@
+name: Keycloak and tenant retrieval
+
+on:
+  pull_request:
+    paths:
+      - multitenant-business/keycloak/**
+      - ai-retrieval/**
+      - .github/workflows/keycloak-and-retrieval.yml
+      - NuGet.Config
+      - global.json
+  push:
+    branches: [main]
+    paths:
+      - multitenant-business/keycloak/**
+      - ai-retrieval/**
+      - .github/workflows/keycloak-and-retrieval.yml
+      - NuGet.Config
+      - global.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolation:
+    name: Tenant isolation (${{ matrix.probe }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [keycloak, retrieval]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: samples
+          sparse-checkout: |
+            multitenant-business/keycloak
+            ai-retrieval
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Cephalon-Labs/Cehpalon-Engine
+          ref: 8dd92c618de6e92db392a8f0c964b824972cf1e6
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        with:
+          global-json-file: samples/global.json
+      - name: Check signed tokens, rotation, revocation and cleanup
+        if: matrix.probe == 'keycloak'
+        working-directory: samples
+        shell: bash
+        run: |
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          python3 -B multitenant-business/keycloak/run-proof.py --engine-root ../engine \
+            --dotnet "$(command -v dotnet)" --output .local/keycloak/ci
+          jq -e '.status == "passed" and (.samples_dirty == false) and .cleanup_verified and
+            (.checks | length) == 13' .local/keycloak/ci/report.json
+          cp .local/keycloak/ci/report.json "$RUNNER_TEMP/keycloak.json"
+      - name: Check pre-filtering, revocation and citations
+        if: matrix.probe == 'retrieval'
+        working-directory: samples
+        shell: bash
+        run: |
+          engine="$(realpath ../engine)"
+          project=ai-retrieval/TenantRetrieval.Fixture.csproj
+          dotnet restore "$project" --configfile NuGet.Config --locked-mode "-p:EngineRoot=$engine"
+          dotnet build "$project" -c Release --no-restore -warnaserror "-p:EngineRoot=$engine"
+          dotnet ai-retrieval/bin/Release/net11.0/TenantRetrieval.Fixture.dll "--output=$RUNNER_TEMP/retrieval.json"
+          jq -e '.tier == "F" and (.passed | length) == 13 and .providerCalls == 4' "$RUNNER_TEMP/retrieval.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.probe }}-isolation
+          path: ${{ runner.temp }}/${{ matrix.probe }}.json
+          if-no-files-found: error
+          retention-days: 14

@@ -1,7 +1,7 @@
 # Cehpalon Engine Samples
 
 For local Visual Studio builds, open [Cehpalon.Samples.slnx](Cehpalon.Samples.slnx).
-It includes all six source consumers and their ten Engine dependencies, so Build
+It includes six source consumers and their ten Engine dependencies, so Build
 can build referenced projects as well. NuGet automatic restore is enabled in this
 repository. If a consumer's default `obj` directory is removed while the IDE is
 open, `Directory.Build.targets` provides locked restore before the real build.
@@ -48,6 +48,11 @@ python tools/verify_visual_studio_restore.py --engine-root <clean-engine> --msbu
 ```
 
 ## Sample profiles and evidence
+
+Run the [Keycloak session proof](multitenant-business/keycloak/README.md) and
+[scripted retrieval checks](ai-retrieval/README.md) separately from the Visual Studio solution.
+Both use an explicit Engine checkout. See the [Linux workflow](.github/workflows/keycloak-and-retrieval.yml)
+for pinned inputs and the two report formats.
 
 This MIT-licensed consumer repository uses the 2026-10-27 baseline.
 
