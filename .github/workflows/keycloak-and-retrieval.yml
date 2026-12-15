@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        probe: [keycloak, retrieval]
+        probe: [keycloak, retrieval, qdrant]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -69,6 +69,17 @@ jobs:
           dotnet build "$project" -c Release --no-restore -warnaserror "-p:EngineRoot=$engine"
           dotnet ai-retrieval/bin/Release/net11.0/TenantRetrieval.Fixture.dll "--output=$RUNNER_TEMP/retrieval.json"
           jq -e '.tier == "F" and (.passed | length) == 13 and .providerCalls == 4' "$RUNNER_TEMP/retrieval.json"
+      - name: Check filtered Qdrant queries with a read-only client
+        if: matrix.probe == 'qdrant'
+        working-directory: samples
+        shell: bash
+        run: |
+          python3 -B ai-retrieval/run-qdrant.py --engine-root ../engine \
+            --dotnet "$(command -v dotnet)" --output .local/qdrant/ci
+          jq -e '.status == "passed" and (.samples_dirty == false) and .cleanup_verified and
+            .unfiltered_top_five == ["B","B","B","B","B"] and .tenant_index and .read_only_verified and
+            .provider == "qdrant" and (.passed | length) == 11 and .providerCalls == 2' .local/qdrant/ci/report.json
+          cp .local/qdrant/ci/report.json "$RUNNER_TEMP/qdrant.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.probe }}-isolation

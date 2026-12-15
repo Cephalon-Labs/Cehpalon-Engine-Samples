@@ -1,9 +1,9 @@
 # Tenant retrieval isolation fixture
 
-This executable covers a small part of Tier F for Engine [#7](https://github.com/Cephalon-Labs/Cehpalon-Engine/issues/7) and [#17](https://github.com/Cephalon-Labs/Cehpalon-Engine/issues/17).
-It runs Engine tenant dispatch against a scripted in-process index. It needs no credentials, network service, model weights or paid provider. Runtime maturity remains M0.
+This executable exercises Engine tenant dispatch for [#7](https://github.com/Cephalon-Labs/Cehpalon-Engine/issues/7) and [#17](https://github.com/Cephalon-Labs/Cehpalon-Engine/issues/17).
+The default Tier F fixture uses a scripted in-process index. An optional Linux runner repeats the shared controls against Qdrant 1.20.0. Both modes use synthetic identities and vectors. Neither runs a model or measures retrieval quality. Runtime maturity remains M0.
 
-## Run from the Samples root
+## Run the scripted controls from the Samples root
 
 Use .NET SDK 11.0.100 and the matching Engine checkout. Adjust the Engine path if the repositories are in separate worktrees. In PowerShell 7, run
 
@@ -18,14 +18,30 @@ dotnet restore $project --configfile NuGet.Config --locked-mode "-p:EngineRoot=$
 
 Expect exit code zero, 13 passing controls and four scripted index calls. The report contains the tier, fixed control names and call count. The runner requires an absolute path and refuses to overwrite an existing file.
 
+## Run the Qdrant controls from the Samples root
+
+Use Linux x86-64, local Docker on its default Unix socket, Python 3.11+, SDK 11.0.100 and clean checkouts of Samples and [Engine at c71e250](https://github.com/Cephalon-Labs/Cehpalon-Engine/tree/c71e2500e8db0d11076798affc4a0739741986ac). Choose a new output directory under `.local` for each attempt.
+
+```bash
+python3 -B ai-retrieval/run-qdrant.py --dotnet "$(command -v dotnet)" \
+  --engine-root ../Cehpalon-Engine --output .local/qdrant/attempt-01
+```
+
+The [runner](run-qdrant.py) creates a disposable Qdrant instance, seeds 12 points in the shared `policies` collection and verifies a tenant keyword index. Its unfiltered control must return B in all five leading positions. The runner supplies the `--qdrant` consumer with a loopback `QDRANT_URL` and a temporary read-only `QDRANT_KEY`. Keep both keys private. This setup uses plain HTTP on loopback for local tests only.
+
+The consumer sends two exact cosine queries over the named `policy_v1` vector. Each request includes the checked tenant as a mandatory match condition before ranking. The read-only key by itself can read both tenants. The adapter disables redirects and proxies, bounds each request to ten seconds and buffers at most 64 KiB per response.
+
+Inspect `report.json` in the attempt directory for `status=passed`, 11 controls, `providerCalls=2` and verified cleanup. The call count covers consumer queries. It excludes setup, permission probes and the independent unfiltered control. This experiment uses scripted embeddings and fixture identity, so Tier R remains open.
+
 ## What the controls check
 
 - The request contains only a question. The host proposes a collection route. Engine checks the test identity, current membership, resource and policy on each dispatch. Two foreign routes, missing identity, policy denial, revoked membership and pre-cancellation stop before handler creation. A disabled registration has no callable operation.
 - The handler derives the filter from the checked context. Fault injection drops or changes that filter and verifies that the index receives no call.
-- Two tenants each have local IDs 1 through 6 with distinct text. The index filters before scoring six candidates by exact cosine over scripted 1,024-dimensional vectors. It returns five in descending score order, breaking ties by ascending local ID. All B scores exceed all A scores globally. A must receive IDs 5, 6, 4, 3, 2 and B must receive 1, 2, 3, 4, 5 with matching text and scoped citations.
-- Two additional calls deliberately substitute a foreign final chunk or citation with the same local ID. The handler validates the entire batch before projecting any passages. Both calls must produce the same generic denial as an unauthorized dispatch.
+- Both tenants have local IDs 1 through 6 with distinct text. The 1,024-dimensional vectors have only two relevant components. The query starts with `[1, 0]` and A's points with `[1, max(1, 6 - id)]`. B's points start with `[1, 0]`, except that Qdrant uses `[1, 0.25]` for B6 to avoid a tie at the cutoff. All B scores exceed all A scores globally. The scripted index also records every scored tenant to verify filtering before scoring.
+- Sorting by descending score and then ascending local ID must return 5, 6, 4, 3, 2 for A and 1, 2, 3, 4, 5 for B. Qdrant point IDs are 1 through 6 for A and 7 through 12 for B. The adapter checks the point ID and payload tenant. The shared handler requires five distinct local IDs with the expected text and scoped citations before releasing any passages.
+- Two additional scripted calls deliberately substitute a foreign final chunk or citation with the same local ID. Both calls must produce the same generic denial as an unauthorized dispatch.
 
-The test assumes truthful tenant labels on indexed data. It does not prove resistance to mislabelled content, atomic in-flight revocation or isolation in telemetry, model input and tools.
+The fixture knows the exact expected content of each synthetic passage. Production ingestion, atomic in-flight revocation and isolation in telemetry, model input and tools remain outside this proof.
 
 ## Remaining workload
 

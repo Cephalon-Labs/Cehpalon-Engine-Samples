@@ -3,58 +3,69 @@ using Cehpalon.Engine.Tenancy;
 
 sealed record Search(string Question);
 sealed record Passage(string Text, string Citation);
-sealed record Chunk(TenantId Tenant, int Id, string Text, float[] Vector);
-sealed record Hit(Chunk Chunk, TenantId CitationTenant);
+sealed record Hit(TenantId Tenant, int Id, string Text, string Citation);
 
-sealed class RetrievalHandler(ScriptedIndex index, Func<TenantOperationContext, TenantId?> filter)
+interface IRetrievalIndex
+{
+    int Calls { get; }
+    ValueTask<Hit[]> SearchAsync(TenantId tenant, string question, CancellationToken token);
+}
+
+sealed class RetrievalHandler(IRetrievalIndex index, Func<TenantOperationContext, TenantId?> filter)
     : ITenantOperationHandler<Search, Passage[]>
 {
-    public ValueTask<OperationResult<Passage[]>> HandleAsync(Search request, TenantOperationContext context,
+    public async ValueTask<OperationResult<Passage[]>> HandleAsync(Search request, TenantOperationContext context,
         CancellationToken token)
     {
         var tenant = filter(context) ?? throw new TenantAccessDeniedException();
         context.DemandAccess(tenant, "collection", "policies", "search");
-        var hits = index.Search(tenant, request.Question, token);
+        var hits = await index.SearchAsync(tenant, request.Question, token);
         // Validate the whole batch before projecting text or citations. Local IDs repeat across tenants.
+        var ids = new HashSet<int>();
+        if (hits.Length != 5)
+            throw new TenantAccessDeniedException();
         foreach (var hit in hits)
         {
-            context.DemandAccess(hit.Chunk.Tenant, "collection", "policies", "search");
-            context.DemandAccess(hit.CitationTenant, "collection", "policies", "search");
+            context.DemandAccess(hit.Tenant, "collection", "policies", "search");
+            if (hit.Id is < 1 or > 6 || !ids.Add(hit.Id) || hit.Text != $"policy-{tenant.Value}-{hit.Id}" ||
+                hit.Citation != $"{tenant.Value}/{hit.Id}")
+                throw new TenantAccessDeniedException();
         }
 
-        var passages = hits.Select(hit => new Passage(hit.Chunk.Text, $"{hit.CitationTenant.Value}/{hit.Chunk.Id}")).ToArray();
-        return ValueTask.FromResult(OperationResult<Passage[]>.Success(passages));
+        return OperationResult<Passage[]>.Success(hits.Select(hit => new Passage(hit.Text, hit.Citation)).ToArray());
     }
 }
 
 enum Fault { None, ForeignChunk, ForeignCitation }
 
-sealed class ScriptedIndex(TenantId a, TenantId b)
+sealed class ScriptedIndex(TenantId a, TenantId b) : IRetrievalIndex
 {
+    private sealed record Chunk(TenantId Tenant, int Id, string Text, float[] Vector);
     public const string Question = "What is the leave policy?";
     private readonly Chunk[] chunks = [.. Seed(a, 1), .. Seed(b, 0)];
     public Fault Inject { get; set; }
     public int Calls { get; private set; }
     public List<TenantId> Scored { get; } = [];
 
-    public Hit[] Search(TenantId tenant, string question, CancellationToken token)
+    public ValueTask<Hit[]> SearchAsync(TenantId tenant, string question, CancellationToken token)
     {
         Calls++;
+        Scored.Clear();
         var query = question == Question ? Vector(0) : throw new InvalidOperationException("Unexpected fixture query.");
         var hits = chunks.Where(chunk => chunk.Tenant.Equals(tenant))
             .OrderByDescending(chunk => Score(chunk, query, token))
             .ThenBy(chunk => chunk.Id)
             .Take(5)
-            .Select(chunk => new Hit(chunk, chunk.Tenant))
+            .Select(chunk => new Hit(chunk.Tenant, chunk.Id, chunk.Text, $"{chunk.Tenant.Value}/{chunk.Id}"))
             .ToArray();
 
         if (Inject != Fault.None)
         {
-            var other = chunks.Single(chunk => !chunk.Tenant.Equals(tenant) && chunk.Id == hits[^1].Chunk.Id);
-            hits[^1] = Inject == Fault.ForeignChunk ? hits[^1] with { Chunk = other }
-                : hits[^1] with { CitationTenant = other.Tenant };
+            var other = chunks.Single(chunk => !chunk.Tenant.Equals(tenant) && chunk.Id == hits[^1].Id);
+            hits[^1] = Inject == Fault.ForeignChunk ? hits[^1] with { Tenant = other.Tenant, Text = other.Text }
+                : hits[^1] with { Citation = $"{other.Tenant.Value}/{other.Id}" };
         }
-        return hits;
+        return ValueTask.FromResult(hits);
     }
 
     private double Score(Chunk chunk, float[] query, CancellationToken token)
