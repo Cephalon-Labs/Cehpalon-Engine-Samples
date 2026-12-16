@@ -52,8 +52,9 @@ def other_audience(api, client_id, login):
 def host(proof, assembly, api, kid, subject, resource_secret, report):
     with tempfile.TemporaryDirectory() as folder:
         cert, key = Path(folder) / "orders.crt", Path(folder) / "orders.key"
+        # Use a distinct self-signed subject so OpenSSL never selects the issuer fixture as our parent.
         subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
-                        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-subj", "/CN=order-api", "-addext", "subjectAltName=IP:127.0.0.1",
                         "-keyout", key, "-out", cert], check=True, capture_output=True, timeout=30)
         env = {k: os.environ[k] for k in ("PATH", "HOME", "DOTNET_ROOT", "LANG") if k in os.environ}
         env.update(DOTNET_NOLOGO="1", DOTNET_CLI_TELEMETRY_OPTOUT="1", KC_KID=kid, KC_ISSUER=api.issuer,
