@@ -241,10 +241,13 @@ class ReplayProof(broker.Proof):
             checked["broker"] = self.replay_queue(ready)
         self.report["checkpoints"][phase] = checked
 
+    def postgres_connection(self):
+        return (f"Host=127.0.0.1;Port={self.pg_port};Database={DATABASE};Username={RUNTIME};"
+                f"Password={self.runtime_value};SSL Mode=Disable")
+
     def app(self, assembly, phase, port):
         expected_exit, expected_receipt = PHASES[phase]
-        postgres = (f"Host=127.0.0.1;Port={self.pg_port};Database={DATABASE};Username={RUNTIME};"
-                    f"Password={self.runtime_value};SSL Mode=Disable")
+        postgres = self.postgres_connection()
         amqp = f"amqp://cephalon_fixture:{quote(self.fixture_value, safe='')}@127.0.0.1:{port}/"
         environment = {"CEPHALON_ORDER_REPLAY_POSTGRES": postgres, "CEPHALON_ORDER_REPLAY_AMQP": amqp}
         command = (self.dotnet, "exec", "--roll-forward", "Disable", assembly)
@@ -262,7 +265,14 @@ class ReplayProof(broker.Proof):
         self.start_postgres()
         self.schema()
         self.checkpoint("bootstrap", created=False)
-        self.app(assembly, "create", port)
+        if scenario == "live-api":
+            import live_api
+            import live_worker
+            self.live_worker = fixtures.enter_context(live_worker.issuer(
+                self.report, ENGINE, live_api.placement(self, assembly)))
+            self.report["phases"].append({"phase": "live-api", "exit": 0, "receipt": "Order accepted over HTTPS."})
+        else:
+            self.app(assembly, "create", port)
         self.checkpoint("order_and_outbox", created=True)
         self.app(assembly, "publish-confirm-only", port)
         self.checkpoint("confirmed_before_outbox_mark", created=True, ready=1)
@@ -271,7 +281,7 @@ class ReplayProof(broker.Proof):
         if scenario == "live-worker":
             import live_worker
             self.live_worker = fixtures.enter_context(live_worker.issuer(self.report, ENGINE))
-        if scenario in ("worker-isolation", "live-worker"):
+        if scenario in ("worker-isolation", "live-worker", "live-api"):
             # Keep just one copy in the queue until both denials and the authorized commit are observed.
             self.app(assembly, "worker-wrong-tenant", port)
             self.checkpoint("wrong_tenant_requeued", created=True, ready=1)
@@ -294,6 +304,8 @@ class ReplayProof(broker.Proof):
         self.app(assembly, "verify", port)
         self.checkpoint("verified_after_final_restart", created=True, published=True, reserved=True, ready=0)
         phases, checkpoints = (6, 9) if scenario == "recovery" else (8, 11)
+        if scenario == "live-api":
+            checkpoints += live_api.DENIALS
         require(len(self.report["phases"]) == phases and len(self.report["checkpoints"]) == checkpoints and
                 len(self.report["restarts"]) == 3, "The declared phase, ledger or restart matrix was incomplete.")
 
@@ -334,7 +346,7 @@ def main():
     parser.add_argument("--dotnet", required=True, type=Path)
     parser.add_argument("--engine-root", required=True, type=Path)
     parser.add_argument("--samples-revision", required=True)
-    parser.add_argument("--scenario", choices=("recovery", "worker-isolation", "live-worker"), default="recovery")
+    parser.add_argument("--scenario", choices=("recovery", "worker-isolation", "live-worker", "live-api"), default="recovery")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     out = (ROOT / args.output).resolve()
@@ -354,7 +366,7 @@ def main():
         require(proof.source_snapshot() == proof.report["source"], "Tracked source changed during the proof.")
         proof.report["status"] = "passed"
     except Exception as error:
-        if args.scenario == "live-worker":
+        if args.scenario in ("live-worker", "live-api"):
             import traceback
             frames = traceback.extract_tb(error.__traceback__)
             locations = [f"{Path(f.filename).name}:{f.lineno}" for f in frames if Path(f.filename).parent in

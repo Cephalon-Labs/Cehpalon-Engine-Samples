@@ -143,9 +143,28 @@ def fixture(work, report, *, second_password=None):
             raise TimeoutError("Issuer discovery unavailable")
         require(discovery["issuer"] == api.issuer and discovery["jwks_uri"] == api.issuer + "/protocol/openid-connect/certs",
                 "Unexpected issuer or key endpoint")
-        api.admin = api.send("/realms/master/protocol/openid-connect/token", form={
-            "grant_type": "password", "client_id": "admin-cli", "username": "fixture-admin", "password": admin,
-        })["access_token"]
+        def refresh_admin():
+            api.admin = api.send("/realms/master/protocol/openid-connect/token", form={
+                "grant_type": "password", "client_id": "admin-cli", "username": "fixture-admin", "password": admin,
+            })["access_token"]
+
+        @contextmanager
+        def paused():
+            # Pause only this run's issuer. Leave its HTTPS endpoint and the API's cached public key intact.
+            identity = json.loads(docker("container", "inspect", cid))[0]
+            require(identity["Id"] == cid and identity["Config"]["Labels"][OWNER] == run_id
+                    and identity["State"]["Running"] and not identity["State"]["Paused"], "Unexpected issuer state")
+            try:
+                docker("pause", cid)
+                require(docker("inspect", "--format", "{{.State.Paused}}", cid) == "true", "Pause failed")
+                yield
+            finally:
+                if docker("inspect", "--format", "{{.State.Paused}}", cid) == "true":
+                    docker("unpause", cid)
+
+        api.refresh_admin = refresh_admin
+        api.paused = paused
+        refresh_admin()
         yield api, password, secret, resource_secret
     finally:
         try:

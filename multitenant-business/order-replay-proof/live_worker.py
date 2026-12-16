@@ -55,7 +55,7 @@ def exchange(command, env, token, kid, revoke):
 
 
 @contextmanager
-def issuer(report, revision):
+def issuer(report, revision, place_order=None):
     require(kc.ENGINE == revision, "Replay and Keycloak revisions differ")
     evidence = report["keycloak"] = {"image": kc.IMAGE, "observations": []}
     with tempfile.TemporaryDirectory() as tmp:
@@ -72,6 +72,9 @@ def issuer(report, revision):
                 subjects[tenant] = users[0]["id"]
             require(subjects["A"] != subjects["B"], "Expected independent tenant logins")
             sessions = set()
+            api_sessions = set()
+            if place_order is not None:
+                api_sessions = place_order(api, clients[0]["id"], credentials, subjects, secret, resource_secret)
 
             def run(command, phase, environment, expected_exit, receipt):
                 tenant = "B" if phase == "worker-wrong-tenant" else "A"
@@ -84,7 +87,7 @@ def issuer(report, revision):
                         and type(body["nbf"]) is int and body["nbf"] == body["iat"] < body["exp"],
                         "Unexpected worker token profile")
                 sid = body["sid"]
-                require(sid and sid not in sessions, "Expected a fresh session for this worker")
+                require(sid and sid not in sessions and sid not in api_sessions, "Expected a fresh session for this worker")
                 sessions.add(sid)
                 env = {k: os.environ[k] for k in ("PATH", "HOME", "DOTNET_ROOT", "LANG") if k in os.environ}
                 env.update(environment, DOTNET_NOLOGO="1", DOTNET_CLI_TELEMETRY_OPTOUT="1",
@@ -92,6 +95,7 @@ def issuer(report, revision):
                            KC_SUBJECT=subjects[tenant], KC_AUDIENCE=kc.AUDIENCE, SSL_CERT_FILE=str(api.cert))
 
                 def delete_session():
+                    api.refresh_admin()
                     api.manage("/sessions/" + quote(sid, safe=""), method="DELETE")
 
                 revoke = phase == "worker-revoked"

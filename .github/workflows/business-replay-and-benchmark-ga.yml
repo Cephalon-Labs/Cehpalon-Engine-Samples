@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [recovery, worker-isolation, live-worker]
+        scenario: [recovery, worker-isolation, live-worker, live-api]
     timeout-minutes: 18
     env:
       ENGINE_REVISION: c71e2500e8db0d11076798affc4a0739741986ac
@@ -71,6 +71,10 @@ jobs:
         if: matrix.scenario == 'live-worker'
         working-directory: samples
         run: python3 -B multitenant-business/order-replay-proof/test_live_worker.py
+      - name: Verify order API receipts without services
+        if: matrix.scenario == 'live-api'
+        working-directory: samples
+        run: python3 -B multitenant-business/order-replay-proof/test_live_api.py
       - name: Verify the joined PostgreSQL and RabbitMQ restart proof
         working-directory: samples
         shell: bash

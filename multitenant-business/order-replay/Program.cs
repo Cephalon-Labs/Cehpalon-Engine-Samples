@@ -5,7 +5,7 @@ using Npgsql;
 using RabbitMQ.Client;
 using static Business.OrderReplay.ReplayFixture;
 
-if (args.Length != 1 || args[0] is not ("create" or "publish-confirm-only" or "publish" or
+if (args.Length != 1 || args[0] is not ("create" or "live-api" or "publish-confirm-only" or "publish" or
     "worker-wrong-tenant" or "worker-revoked" or "worker-exit-after-redelivery" or
     "live-worker-wrong-tenant" or "live-worker-revoked" or "live-worker-exit-after-redelivery" or "live-worker-replay" or
     "worker-exit-after-commit" or "worker-replay" or "verify"))
@@ -17,8 +17,14 @@ if (args.Length != 1 || args[0] is not ("create" or "publish-confirm-only" or "p
 try
 {
     Require(Environment.Version == new Version(11, 0, 0), "Expected .NET runtime 11.0.0.");
-    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(args[0] == "live-api" ? 150 : 60));
     var token = deadline.Token;
+    if (args[0] == "live-api")
+    {
+        await using var database = OpenSource();
+        await OrderApi.RunAsync(database, token);
+        return 0;
+    }
     var useLive = args[0].StartsWith("live-", StringComparison.Ordinal);
     var phase = useLive ? args[0]["live-".Length..] : args[0];
     using var realm = useLive ? new Realm() : null;

@@ -59,6 +59,23 @@ The controller checks four distinct session IDs, eight observations and more tha
 
 Creation, publication and the final independent checks still use the synthetic authority. Membership is provisioned by the fixture. This scenario does not measure propagation time or interrupt work admitted before revocation. Run the six offline controller checks with `python3 -B multitenant-business/order-replay-proof/test_live_worker.py` on Linux.
 
+## Live order API and worker
+
+Use `--scenario live-api` to start the same issuer before creating the order. The controller starts a loopback Kestrel server with its own temporary TLS certificate, the public issuer key and the API introspection credential. It supplies A's subject from the provisioning channel. The API has no broker credential. The only supported command is an empty POST to `/tenants/A/orders` for the fixed order. A path selects a target tenant. Membership comes from a trusted fixture mapping.
+
+| Request | Expected HTTP status | Observation |
+| --- | ---: | --- |
+| No bearer, malformed token or signed token for another audience | 401 | Bearer challenge, zero introspection calls |
+| Body or query override | 400 | No dispatch |
+| B targets A or A targets B | 403 | One active session lookup |
+| A's same token after session deletion | 403 | One inactive lookup |
+| Valid A session with the issuer paused | 503 | One failed lookup, no active or inactive result |
+| Same A token after the issuer resumes | 201 | One handler entry and one store transaction |
+
+The controller checks that responses have empty bodies. A private receipt reports per-request authentication, lookup, handler and store-open counts. Each of ten rejected requests must have zero handler entries and store opens. An independent SQL connection checks the unchanged bootstrap ledger each time, including the B sentinel and empty outbox. The runtime role check occurs once before readiness. Successful creation must commit A's order and its outbox row together. The API stops before publishing. The four subsequent worker logins must be distinct from each other and all four HTTP test sessions. The complete scenario has 21 checkpoints, eight phases and three broker restarts.
+
+Run the offline receipt tests with `python3 -B multitenant-business/order-replay-proof/test_live_api.py`. Use a Linux Docker daemon that permits pausing the owned container. A missing pause capability fails this scenario. Keep both the controller and issuer local to the disposable fixture.
+
 ## Run locally
 
 Use a new ignored output directory and retain failures.
@@ -67,6 +84,7 @@ Use a new ignored output directory and retain failures.
 python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --output .local/order-replay/<attempt>
 python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario worker-isolation --output .local/order-replay/<another-attempt>
 python3 -B multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario live-worker --output .local/order-replay/<live-attempt>
+python3 -B multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario live-api --output .local/order-replay/<api-attempt>
 ```
 
 On success, review `report.json` for publication. It includes the fixed
