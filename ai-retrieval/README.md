@@ -3,6 +3,13 @@
 This executable exercises Engine tenant dispatch for [#7](https://github.com/Cephalon-Labs/Cehpalon-Engine/issues/7) and [#17](https://github.com/Cephalon-Labs/Cehpalon-Engine/issues/17).
 The default Tier F fixture uses a scripted in-process index. An optional Linux runner repeats the shared controls against Qdrant 1.20.0. Both modes use synthetic identities and vectors. Neither runs a model or measures retrieval quality. Runtime maturity remains M0.
 
+## Prepare a bilingual evaluation
+
+Generate and verify the [Thai and English candidate corpus](corpus/README.md) separately from the isolation fixtures.
+The [local embedding smoke test](embedding/README.md) checks the pinned Qwen model with a small set of inputs.
+Hosted CI checks the generator and adapter offline and publishes only the candidate manifest for this job.
+Human review of the labels and retrieval evaluation are still pending.
+
 ## Run the scripted controls from the Samples root
 
 Use .NET SDK 11.0.100 and the matching Engine checkout. Adjust the Engine path if the repositories are in separate worktrees. In PowerShell 7, run
