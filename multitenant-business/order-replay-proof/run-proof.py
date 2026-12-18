@@ -261,6 +261,19 @@ class ReplayProof(broker.Proof):
 
     def matrix(self, assembly, scenario, fixtures):
         self.report["scenario"] = scenario
+        if scenario == "order-retry":
+            import order_retry
+            self.docker("network", "network", "create", "--driver", "bridge", "--label",
+                        f"{broker.LABEL}={self.name}", self.name)
+            self.start_postgres()
+            self.schema()
+            self.checkpoint("bootstrap", created=False)
+            # Only the other scenarios require the synthetic B sentinel. Remove it before admitting requests.
+            self.apply_sql("pg-retry-setup", "postgres",
+                           b"DELETE FROM cephalon_replay.orders WHERE tenant_id = 'B';",
+                           {"PGPASSWORD": self.admin_value})
+            order_retry.run(self, assembly, ENGINE, LEDGER)
+            return
         port = self.start_fixture()
         self.start_postgres()
         self.schema()
@@ -338,7 +351,11 @@ class ReplayProof(broker.Proof):
             self.cleanup_postgres()
         finally:
             super().cleanup()
-            self.report["rabbitmq_cleanup"] = self.report.pop("cleanup")
+            cleanup = self.report.pop("cleanup")
+            if self.report.get("scenario") == "order-retry":
+                self.report["network_gone"] = cleanup["network_gone"]
+            else:
+                self.report["rabbitmq_cleanup"] = cleanup
 
 
 def main():
@@ -346,7 +363,8 @@ def main():
     parser.add_argument("--dotnet", required=True, type=Path)
     parser.add_argument("--engine-root", required=True, type=Path)
     parser.add_argument("--samples-revision", required=True)
-    parser.add_argument("--scenario", choices=("recovery", "worker-isolation", "live-worker", "live-api"), default="recovery")
+    parser.add_argument("--scenario", choices=("recovery", "worker-isolation", "live-worker", "live-api", "order-retry"),
+                        default="recovery")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     out = (ROOT / args.output).resolve()
@@ -366,13 +384,13 @@ def main():
         require(proof.source_snapshot() == proof.report["source"], "Tracked source changed during the proof.")
         proof.report["status"] = "passed"
     except Exception as error:
-        if args.scenario in ("live-worker", "live-api"):
+        if args.scenario in ("live-worker", "live-api", "order-retry"):
             import traceback
             frames = traceback.extract_tb(error.__traceback__)
             locations = [f"{Path(f.filename).name}:{f.lineno}" for f in frames if Path(f.filename).parent in
                          (HERE, BUSINESS / "keycloak", BROKER_SUPPORT.parent)]
             proof.report.update(status="failed", failure=type(error).__name__, locations=locations)
-            raise SystemExit(f"Live worker proof failed ({type(error).__name__}) at {locations}") from None
+            raise SystemExit(f"Live proof failed ({type(error).__name__}) at {locations}") from None
         proof.report.update(status="failed", failure=str(error))
         raise
     finally:

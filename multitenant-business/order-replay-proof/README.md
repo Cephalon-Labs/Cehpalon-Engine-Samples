@@ -76,6 +76,26 @@ The controller checks that responses have empty bodies. A private receipt report
 
 Run the offline receipt tests with `python3 -B multitenant-business/order-replay-proof/test_live_api.py`. Use a Linux Docker daemon that permits pausing the owned container. A missing pause capability fails this scenario. Keep both the controller and issuer local to the disposable fixture.
 
+## Order retry after a lost creation response
+
+Run `--scenario order-retry` with the [Keycloak prerequisites](../keycloak/README.md#run-on-linux-x64) and PostgreSQL. This scenario leaves the broker and worker off. Before accepting any requests the controller verifies the original bootstrap ledger, removes the B sentinel in the disposable database and verifies that both order and outbox tables are empty.
+
+The retry fixture accepts `POST /tenants/A/orders` and `POST /tenants/B/orders` over loopback HTTPS. Each route has a separately provisioned Keycloak subject. The command has one fixed SKU. Its only JSON field is a positive integer `quantity`. It requires `Content-Type: application/json`, an explicit length of 1–64 bytes and a single `Idempotency-Key` equal to the fixture order ID `00000000-0000-0000-0000-000000000101`. The checked tenant and order ID form the durable key. Payload equality compares the typed quantity for the fixed SKU.
+
+| Observation | Required result |
+| --- | --- |
+| A places two units | The process exits with code 78 after committing and before returning any HTTP status. The client sees a disconnect. Independent SQL shows a single order and unpublished outbox row. |
+| A retries on a fresh API process | HTTP 201 with the same key and tenant-scoped order location. The private receipt confirms a replay. |
+| B independently places three units with A's local key | HTTP 201 with B's location. One additional order and outbox row belong to B. |
+| Identical retries for A and B | HTTP 201 with the original key and location, without a second insert. |
+| A submits three units or B submits two | HTTP 409. Each conflict checks the original immutable event and matching order without mutation. |
+| Missing or incorrect key, duplicate quantity or tenant override | HTTP 400 before dispatch. |
+| Cross-tenant requests and a retry after session deletion | HTTP 403 after a fresh session check. Zero handler entries and zero store opens. |
+
+All responses have empty bodies. Denials and conflicts omit the key and location. The role preflight runs once per process. The controller checks all four tables after each of 14 requests, giving 16 SQL checkpoints including setup. Both pending orders must remain at revision zero, both events unpublished, stocks 10 and 20 and the inbox empty. The controller verifies closure of both API listeners. Run the offline receipt and ledger checks with `python3 -B multitenant-business/order-replay-proof/test_order_retry.py`.
+
+This is a sequential two-tenant creation fixture. The response-loss trigger is a dedicated process mode controlled by the test runner. Concurrent writers, arbitrary order keys, key retention, outbox pruning, pre-commit termination and post-publication retries require separate tests.
+
 ## Run locally
 
 Use a new ignored output directory and retain failures.
@@ -85,6 +105,7 @@ python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/d
 python3 multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario worker-isolation --output .local/order-replay/<another-attempt>
 python3 -B multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario live-worker --output .local/order-replay/<live-attempt>
 python3 -B multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario live-api --output .local/order-replay/<api-attempt>
+python3 -B multitenant-business/order-replay-proof/run-proof.py --dotnet /path/to/dotnet --engine-root /path/to/clean/Engine --samples-revision <full-samples-sha> --scenario order-retry --output .local/order-replay/<retry-attempt>
 ```
 
 On success, review `report.json` for publication. It includes the fixed

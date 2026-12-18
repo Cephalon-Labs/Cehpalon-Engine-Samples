@@ -49,7 +49,7 @@ def other_audience(api, client_id, login):
 
 
 @contextmanager
-def host(proof, assembly, api, kid, subject, resource_secret, report):
+def host(proof, assembly, api, kid, subject, resource_secret, report, *, second=None, lose_response=False):
     with tempfile.TemporaryDirectory() as folder:
         cert, key = Path(folder) / "orders.crt", Path(folder) / "orders.key"
         # Use a distinct self-signed subject so OpenSSL never selects the issuer fixture as our parent.
@@ -61,7 +61,11 @@ def host(proof, assembly, api, kid, subject, resource_secret, report):
                    KC_CLIENT=kc.CLIENT, KC_AUDIENCE=kc.AUDIENCE, KC_SUBJECT=subject, KC_SECRET=resource_secret,
                    SSL_CERT_FILE=str(api.cert), ORDER_API_KEY=str(key), ORDER_API_CERT=str(cert),
                    CEPHALON_ORDER_REPLAY_POSTGRES=proof.postgres_connection())
-        command = [proof.dotnet, "exec", "--roll-forward", "Disable", assembly, "live-api"]
+        phase = "live-api"
+        if second is not None:
+            env.update(KC_SECOND_SUBJECT=second)
+            phase = "retry-api-loss" if lose_response else "retry-api"
+        command = [proof.dotnet, "exec", "--roll-forward", "Disable", assembly, phase]
         with subprocess.Popen(command, cwd=kc.ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as process:
             try:
@@ -69,8 +73,9 @@ def host(proof, assembly, api, kid, subject, resource_secret, report):
                 require(ready and int(ready[1]) <= 65535, "Invalid API listener")
                 port = int(ready[1])
                 yield process, port, ssl.create_default_context(cafile=str(cert))
-                out, err = process.communicate(b"STOP\n", timeout=20)
-                require(process.returncode == 0 and not out and not err, "Unexpected API process output")
+                out, err = process.communicate(None if lose_response else b"STOP\n", timeout=20)
+                require(process.returncode == (78 if lose_response else 0) and not out and not err,
+                        "Unexpected API process output")
             finally:
                 if process.poll() is None:
                     process.kill()

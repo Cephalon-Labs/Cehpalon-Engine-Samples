@@ -6,30 +6,55 @@ using static Business.OrderReplay.ReplayFixture;
 namespace Business.OrderReplay;
 
 internal sealed record Ledger(int Stock, string Status, int Revision, long Outbox, long Published, long Inbox);
+internal enum Placement { Created, Replayed, Conflict }
 
 internal sealed class ReplayStore(NpgsqlDataSource source)
 {
     internal int OpenAttempts { get; private set; }
     private int lastBackend;
 
-    internal Task<bool> CreateAsync(TenantOperationContext context, CancellationToken token) =>
+    internal async Task<bool> CreateAsync(TenantOperationContext context, CancellationToken token)
+    {
+        RequireProducer(context);
+        var result = await PlaceOrderAsync(context, Expected.Quantity, token);
+        Require(result == Placement.Created, "Expected one newly created order.");
+        return true;
+    }
+
+    // This fixture has one SKU and uses the order ID as its idempotency key.
+    internal Task<Placement> PlaceOrderAsync(TenantOperationContext context, int quantity, CancellationToken token) =>
         InTransactionAsync(context, Place, async (connection, transaction) =>
         {
-            RequireProducer(context);
+            var expected = Expected with { Tenant = context.Tenant.Value, Quantity = quantity };
             await using var order = Command(connection, transaction, """
                 INSERT INTO cephalon_replay.orders(tenant_id, order_id, sku, quantity, status, revision)
                 VALUES ($1, $2, $3, $4, 'pending', 0)
-                """, context.Tenant.Value, Expected.OrderId, Expected.Sku, Expected.Quantity);
-            Require(await order.ExecuteNonQueryAsync(token) == 1, "Expected one inserted order.");
+                ON CONFLICT (tenant_id, order_id) DO NOTHING
+                """, expected.Tenant, expected.OrderId, expected.Sku, expected.Quantity);
+            var inserted = await order.ExecuteNonQueryAsync(token);
+            if (inserted == 0)
+            {
+                // A separate Read Committed statement observes the winner after a conflicting insert.
+                var existing = await LoadEventAsync(context.Tenant, connection, transaction, token);
+                var original = expected with { Quantity = existing.Event.Quantity };
+                Require(existing.Event == original, "Unexpected original placement event.");
+                await using var match = Command(connection, transaction, """
+                    SELECT sku = $3 AND quantity = $4 FROM cephalon_replay.orders
+                    WHERE tenant_id = $1 AND order_id = $2
+                    """, original.Tenant, original.OrderId, original.Sku, original.Quantity);
+                Require(await match.ExecuteScalarAsync(token) is true, "Order and original placement event differ.");
+                return expected == original ? Placement.Replayed : Placement.Conflict;
+            }
+            Require(inserted == 1, "Expected one inserted order.");
 
             await using var outbox = Command(connection, transaction, """
                 INSERT INTO cephalon_replay.outbox(tenant_id, event_id, order_id, sku, quantity,
                     event_type, schema_version, aggregate_version, trace_id)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                """, context.Tenant.Value, Expected.EventId, Expected.OrderId, Expected.Sku, Expected.Quantity,
-                Expected.EventType, Expected.SchemaVersion, Expected.AggregateVersion, Expected.TraceId);
+                """, expected.Tenant, expected.EventId, expected.OrderId, expected.Sku, expected.Quantity,
+                expected.EventType, expected.SchemaVersion, expected.AggregateVersion, expected.TraceId);
             Require(await outbox.ExecuteNonQueryAsync(token) == 1, "Expected one inserted outbox event.");
-            return true;
+            return Placement.Created;
         }, token);
 
     internal Task<Envelope> LoadUnpublishedAsync(TenantOperationContext context, CancellationToken token) =>

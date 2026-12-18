@@ -14,7 +14,9 @@ grants in the schema and supplies the owned PostgreSQL and AMQP
 connections through `CEPHALON_ORDER_REPLAY_POSTGRES` and
 `CEPHALON_ORDER_REPLAY_AMQP`. Both connect over loopback to the
 runner's fixture. Keep connection settings and provider logs private.
-Recovery and worker isolation use synthetic identities. In the [live worker scenario](../order-replay-proof/README.md#live-worker-scenario) a controller supplies a real Keycloak access token through stdin to each worker process. Only these phases instantiate the JWT and session adapter. Membership remains an in-process mapping of the provisioned subject to a tenant. The trusted controller selects it independently of broker data.
+Recovery and worker isolation use synthetic identities. In the [live worker scenario](../order-replay-proof/README.md#live-worker-scenario) a controller supplies a real Keycloak access token through stdin to each worker process. The live API and retry scenarios authenticate bearer tokens over loopback HTTPS. Membership remains an in-process mapping of the provisioned subject to a tenant. The trusted controller selects it independently of broker data.
+
+The separate [order retry scenario](../order-replay-proof/README.md#order-retry-after-a-lost-creation-response) exercises a controlled exit after the order and outbox commit. A new API process retries the command under fresh tenant checks. PostgreSQL arbitrates insertion by the checked tenant and order ID. A duplicate reads the original event and order in the same transaction and compares the typed payload. The fixed event ID and trace ID are scoped fixture values. This scenario only exercises creation and never publishes either event.
 
 ## Recovery phase order and receipts
 
