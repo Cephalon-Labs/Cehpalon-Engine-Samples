@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Cehpalon.Engine.Tenancy;
 
@@ -6,17 +6,26 @@ sealed class QdrantIndex : IRetrievalIndex
 {
     public int Calls { get; private set; }
 
-    public async ValueTask<Hit[]> SearchAsync(TenantId tenant, string question, CancellationToken token)
+    public ValueTask<Hit[]> SearchAsync(TenantId tenant, string question, CancellationToken token)
+    {
+        if (question != ScriptedIndex.Question)
+            throw new InvalidOperationException("Unexpected fixture query.");
+        var vector = new double[1024];
+        vector[0] = 1;
+        return SearchVectorAsync(tenant, vector, token);
+    }
+
+    public async ValueTask<Hit[]> SearchVectorAsync(TenantId tenant, double[] vector, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var endpoint = Environment.GetEnvironmentVariable("QDRANT_URL");
         var key = Environment.GetEnvironmentVariable("QDRANT_KEY");
         if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Port <= 0 ||
             endpoint != $"http://127.0.0.1:{uri.Port}" || string.IsNullOrWhiteSpace(key) ||
-            question != ScriptedIndex.Question || tenant.Value is not ("A" or "B"))
+            tenant.Value is not ("A" or "B"))
             throw new InvalidOperationException("Invalid fixture configuration.");
 
-        // This fixture issues one query per accepted dispatch, with no retries or gateway.
+        // Each search attempt sends one request without retries.
         using var client = new HttpClient(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -28,8 +37,6 @@ sealed class QdrantIndex : IRetrievalIndex
             MaxResponseContentBufferSize = 64 * 1024
         };
         client.DefaultRequestHeaders.Add("api-key", key);
-        var vector = new float[1024];
-        vector[0] = 1;
         var body = new
         {
             query = vector,
@@ -40,8 +47,10 @@ sealed class QdrantIndex : IRetrievalIndex
             with_payload = true,
             with_vector = false
         };
+        using var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        token.ThrowIfCancellationRequested();
         Calls++;
-        using var response = await client.PostAsJsonAsync("/collections/policies/points/query", body, token);
+        using var response = await client.PostAsync("/collections/policies/points/query", content, token);
         response.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token),
             new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 12 });

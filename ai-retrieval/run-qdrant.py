@@ -165,12 +165,11 @@ def corpus():
                                "citation": f"{tenant}/{chunk}"}}
 
 
-def seed(url, admin, reader, report):
+def seed_points(url, admin, reader, report, points):
     send(url, admin, "PUT", COLLECTION,
          {"vectors": {VECTOR: {"size": 1024, "distance": "Cosine"}}, "shard_number": 1})
     send(url, admin, "PUT", COLLECTION + "/index?wait=true",
          {"field_name": "tenant", "field_schema": {"type": "keyword", "is_tenant": True}})
-    points = list(corpus())
     write = COLLECTION + "/points?wait=true"
     send(url, admin, "PUT", write, {"points": points})
     send(url, None, "GET", COLLECTION, denied=True)
@@ -183,6 +182,10 @@ def seed(url, admin, reader, report):
             and config["size"] == 1024 and config["distance"] == "Cosine", "Unexpected collection schema")
     report["tenant_index"] = True
 
+
+def seed(url, admin, reader, report):
+    points = list(corpus())
+    seed_points(url, admin, reader, report, points)
     # Independent setup control. No unfiltered query is exposed to the application.
     result = send(url, admin, "POST", COLLECTION + "/points/query",
                   {"query": vector(0), "using": VECTOR, "limit": 12, "with_payload": True, "params": {"exact": True}})
@@ -211,7 +214,13 @@ def main():
     parser.add_argument("--dotnet", required=True, type=Path)
     parser.add_argument("--engine-root", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--embedding", choices=("scripted", "qwen"))
+    for name in ("model", "archive", "libgomp"):
+        parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
+    artifacts = [args.model, args.archive, args.libgomp]
+    if (args.embedding == "qwen" and not all(artifacts)) or (args.embedding != "qwen" and any(artifacts)):
+        parser.error("Only --embedding qwen requires --model, --archive and --libgomp together.")
     os.umask(0o077)
     out = args.output.resolve()
     private = (ROOT / ".local").resolve()
@@ -235,9 +244,14 @@ def main():
         report["stage"] = "startup"
         with fixture(report) as (url, admin, reader):
             report["stage"] = "seed"
-            seed(url, admin, reader, report)
-            report["stage"] = "consumer"
-            exercise(dotnet, binary, url, reader, report)
+            if args.embedding:
+                import joined
+                joined.exercise(args, out, report, dotnet, binary, url, admin, reader,
+                                seed_points, send, CASES)
+            else:
+                seed(url, admin, reader, report)
+                report["stage"] = "consumer"
+                exercise(dotnet, binary, url, reader, report)
             report["stage"] = "cleanup"
         report["stage"] = "source verification"
         require(clean_revision(ROOT) == report["samples"] and clean_revision(engine) == ENGINE,
@@ -249,7 +263,7 @@ def main():
         raise SystemExit(f"Proof failed during {report['stage']} ({report['error']})") from None
     finally:
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"Passed {len(CASES)} Qdrant controls and verified cleanup")
+    print(f"Passed {len(report['passed'])} Qdrant controls and verified cleanup")
 
 
 if __name__ == "__main__":

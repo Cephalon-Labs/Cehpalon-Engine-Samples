@@ -36,6 +36,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s ai-retrieval/corpus -p 'test_*.py' -v
           python3 -B -m unittest discover -s ai-retrieval/embedding -p 'test_*.py' -v
+          python3 -B -m unittest discover -s ai-retrieval -p 'test_joined.py' -v
           python3 -B ai-retrieval/corpus/generate.py --output .local/corpus/ci
           python3 -B ai-retrieval/corpus/generate.py --verify .local/corpus/ci
           jq -e '.dataset == "cehpalon-ai-v1" and .stage == "candidate" and
@@ -56,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        probe: [keycloak, retrieval, qdrant]
+        probe: [keycloak, retrieval, qdrant, joined]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -107,6 +108,19 @@ jobs:
             .unfiltered_top_five == ["B","B","B","B","B"] and .tenant_index and .read_only_verified and
             .provider == "qdrant" and (.passed | length) == 11 and .providerCalls == 2' .local/qdrant/ci/report.json
           cp .local/qdrant/ci/report.json "$RUNNER_TEMP/qdrant.json"
+      - name: Check observed search and cancellation with scripted embeddings and live Qdrant
+        if: matrix.probe == 'joined'
+        working-directory: samples
+        shell: bash
+        run: |
+          python3 -B ai-retrieval/run-qdrant.py --engine-root ../engine --embedding scripted \
+            --dotnet "$(command -v dotnet)" --output .local/joined/ci
+          jq -e '.status == "passed" and (.samples_dirty == false) and .mode == "scripted" and
+            .tenant_index and .read_only_verified and .gateway_closed and .cleanup_verified and
+            (.passed | length) == 20 and .document_embeddings == 12 and .query_tokenizations == 8 and
+            .query_embeddings == 7 and .simulatedRequests == 3 and .searches == 6 and
+            (.rankings | length) == 6' .local/joined/ci/report.json
+          cp .local/joined/ci/report.json "$RUNNER_TEMP/joined.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.probe }}-isolation

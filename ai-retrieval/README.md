@@ -10,6 +10,43 @@ The [local embedding smoke test](embedding/README.md) checks the pinned Qwen mod
 Hosted CI checks the generator and adapter offline and publishes only the candidate manifest for this job.
 Human review of the labels and retrieval evaluation are still pending.
 
+## Join embeddings to scoped Qdrant search
+
+On Linux amd64 with the SDK, Engine revision and Docker setup below, use a new output directory for each attempt.
+The [local adapter](embedding/README.md) describes the three pinned input files. The runner verifies their hashes.
+From a clean Samples checkout, run
+
+```sh
+python3 -B ai-retrieval/run-qdrant.py --dotnet "$(command -v dotnet)" \
+  --engine-root ../Cehpalon-Engine --output .local/joined/qwen-01 \
+  --embedding qwen --model "$MODEL" --archive "$ARCHIVE" --libgomp "$LIBGOMP"
+```
+
+For a CI control without weights, pass `--embedding scripted` and omit all three file arguments.
+This mode uses a deterministic byte-based substitute for tokenization and inference. Both modes use live
+Qdrant and the same .NET dispatcher. Omitting `--embedding` keeps the original fixed-vector control below.
+
+The controller embeds [12 synthetic policies](policies.json) before serving any requests. A and B reuse
+local IDs 1–6. Trusted fixture membership selects the authorized scope. The .NET handler checks access
+before sending the question to a private loopback bridge. Python renders the query instruction and
+tokenizes it before inference. The consumer validates the normalized 1,024-dimensional vector, constructs
+the tenant filter and submits the search. The observer rejects any change to the vector or query shape
+before forwarding to Qdrant with the read-only key. This test uses temporary keys over local HTTP.
+
+For every search, independently compute cosine similarity over that tenant's six document vectors.
+Order by descending score then ascending local ID. Fail the fixture if any adjacent scores differ by
+at most 0.00002, including fifth and sixth. Require the exact five point IDs and payloads and an absolute
+score error at most 0.00001. The handler validates every text and citation before releasing any results.
+
+Expect 20 controls in `report.json`. Disabled, denied and pre-cancelled dispatches issue no provider calls.
+Eight query requests include one oversized rendered input rejected before inference. Seven embeddings
+lead to six searches because one dispatch cancels immediately after embedding. Another cancels after
+search and before release. Three cases inject a foreign hit, a foreign citation or a duplicate ID after
+search. Three separate simulated HTTP responses exercise timeout, wrong dimensions and nonfinite input
+without contacting either provider. The two successful searches must match the independent ranking.
+The evidence covers fixture identity and deterministic cancellation boundaries. It does not measure
+in-flight model interruption, bilingual retrieval quality, Keycloak propagation or Tier R qualification.
+
 ## Run the scripted controls from the Samples root
 
 Use .NET SDK 11.0.100 and the matching Engine checkout. Adjust the Engine path if the repositories are in separate worktrees. In PowerShell 7, run
@@ -52,9 +89,9 @@ The fixture knows the exact expected content of each synthetic passage. Producti
 
 ## Remaining workload
 
-Provider adapters, tool authorization, quotas, timeouts, failure handling, cost and token budgets, and adversarial evaluations remain separate work.
+Full provider conformance, tool authorization, quotas, timeouts, failure handling, cost and token budgets, and adversarial evaluations remain separate work.
 
-W0 selects Ollama 0.40.11 + pinned official Qwen3 generation/embedding GGUF + Qdrant 1.20.0, Keycloak 26.8.1 for real-provider identity, and llama.cpp 0.7.0 as a second inference adapter. Workload: 10 tenants, 2,000 chunks, 200 bilingual gold cases +100 negative cases; semantic Hit@5/mean Recall@5 budgets 95%/90%, grounded-answer budget 90%, unauthorized tool effects and tenant leaks zero. Fixture, retrieval and real-model proof tiers stay separate; model node resource target is 8 vCPU/16 GiB. No model weights were downloaded or executed.
+W0 selects Ollama 0.40.11 + pinned official Qwen3 generation/embedding GGUF + Qdrant 1.20.0, Keycloak 26.8.1 for real-provider identity, and llama.cpp 0.7.0 as a second inference adapter. Workload: 10 tenants, 2,000 chunks, 200 bilingual gold cases +100 negative cases; semantic Hit@5/mean Recall@5 budgets 95%/90%, grounded-answer budget 90%, unauthorized tool effects and tenant leaks zero. Fixture, retrieval and real-model proof tiers stay separate; model node resource target is 8 vCPU/16 GiB. Only the local Qwen mode above runs an embedding model.
 
 - [ADR-0004 and publisher artifact identities](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/adr/ADR-0004-ai-retrieval-profile.md)
 - [Full protocol and gates](https://github.com/Cephalon-Labs/Cehpalon-Engine-Docs/blob/main/internal/validation/ai-retrieval-workload.md)

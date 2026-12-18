@@ -11,7 +11,8 @@ interface IRetrievalIndex
     ValueTask<Hit[]> SearchAsync(TenantId tenant, string question, CancellationToken token);
 }
 
-sealed class RetrievalHandler(IRetrievalIndex index, Func<TenantOperationContext, TenantId?> filter)
+sealed class RetrievalHandler(IRetrievalIndex index, Func<TenantOperationContext, TenantId?> filter,
+    Func<TenantId, int, string> expectedText)
     : ITenantOperationHandler<Search, Passage[]>
 {
     public async ValueTask<OperationResult<Passage[]>> HandleAsync(Search request, TenantOperationContext context,
@@ -20,6 +21,7 @@ sealed class RetrievalHandler(IRetrievalIndex index, Func<TenantOperationContext
         var tenant = filter(context) ?? throw new TenantAccessDeniedException();
         context.DemandAccess(tenant, "collection", "policies", "search");
         var hits = await index.SearchAsync(tenant, request.Question, token);
+        token.ThrowIfCancellationRequested();
         // Validate the whole batch before projecting text or citations. Local IDs repeat across tenants.
         var ids = new HashSet<int>();
         if (hits.Length != 5)
@@ -27,11 +29,12 @@ sealed class RetrievalHandler(IRetrievalIndex index, Func<TenantOperationContext
         foreach (var hit in hits)
         {
             context.DemandAccess(hit.Tenant, "collection", "policies", "search");
-            if (hit.Id is < 1 or > 6 || !ids.Add(hit.Id) || hit.Text != $"policy-{tenant.Value}-{hit.Id}" ||
+            if (hit.Id is < 1 or > 6 || !ids.Add(hit.Id) || hit.Text != expectedText(tenant, hit.Id) ||
                 hit.Citation != $"{tenant.Value}/{hit.Id}")
                 throw new TenantAccessDeniedException();
         }
 
+        token.ThrowIfCancellationRequested();
         return OperationResult<Passage[]>.Success(hits.Select(hit => new Passage(hit.Text, hit.Citation)).ToArray());
     }
 }

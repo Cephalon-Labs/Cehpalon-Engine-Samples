@@ -67,6 +67,8 @@ class Client:
     def __init__(self, port, key):
         self._port = port
         self._key = key
+        self.tokenizations = 0
+        self.inferences = 0
 
     def _request(self, path, payload=None):
         conn = http.client.HTTPConnection(HOST, self._port, timeout=30)
@@ -88,6 +90,7 @@ class Client:
 
     def tokenize(self, text):
         _check_text(text)
+        self.tokenizations += 1
         result = self._request("/tokenize", {
             "content": text, "add_special": False, "parse_special": False,
         })
@@ -115,6 +118,7 @@ class Client:
         tokens = self.tokenize(rendered)
         if len(tokens) > TOKEN_LIMIT:
             raise ValueError("Rendered input exceeds 256 tokens")
+        self.inferences += 1
         result = self._request("/v1/embeddings", {
             "model": MODEL_ALIAS, "input": tokens, "encoding_format": "float", "truncate": False,
         })
